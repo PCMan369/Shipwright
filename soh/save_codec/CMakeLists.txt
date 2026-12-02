@@ -1,0 +1,27 @@
+# Standalone host-only build of the TASK-004 Checkpoint 3 ownership codec and its tests.
+# NOT part of the game build: this directory sits outside soh/CMakeLists.txt's soh/*.cpp globs and is not add_subdirectory'ed.
+#   cmake -S soh/save_codec -B /tmp/save_codec_build -DOOT_GOLDEN_DIR=<planning repo>/tools/golden && cmake --build /tmp/save_codec_build && ctest --test-dir /tmp/save_codec_build --output-on-failure
+cmake_minimum_required(VERSION 3.16)
+project(ootsplit_codec CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+find_package(nlohmann_json REQUIRED)   # the same dependency SaveManager.h already uses
+set(OOT_GOLDEN_DIR "" CACHE PATH "tools/golden directory of oot-coop-planning (consumed by path, never copied)")
+option(OOT_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
+add_library(ootsplit_codec STATIC OwnershipCodec.cpp)
+target_link_libraries(ootsplit_codec PUBLIC nlohmann_json::nlohmann_json)
+target_compile_options(ootsplit_codec PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_executable(ootsplit_codec_test tests/OwnershipCodecTest.cpp)
+target_link_libraries(ootsplit_codec_test PRIVATE ootsplit_codec)
+target_compile_options(ootsplit_codec_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+if(OOT_SANITIZE)
+  foreach(t ootsplit_codec ootsplit_codec_test)
+    target_compile_options(${t} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    target_link_options(${t} PRIVATE -fsanitize=address,undefined)
+  endforeach()
+endif()
+enable_testing()
+if(OOT_GOLDEN_DIR)
+  add_test(NAME ootsplit_codec_golden COMMAND ootsplit_codec_test ${OOT_GOLDEN_DIR})
+endif()

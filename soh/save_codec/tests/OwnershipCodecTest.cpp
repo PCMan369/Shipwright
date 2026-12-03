@@ -239,6 +239,67 @@ static void PreservationAndImmutability(const std::vector<json>& legacies, const
     CHECK(exercised >= 1);
 }
 
+// Dynamic JSON keys are exact strings: embedded NULs and shared prefixes must stay distinct through split/recombine.
+static void EmbeddedNulAndPrefixKeys(const std::vector<json>& splits, const std::vector<json>& legacies, const std::vector<SplitParams>& params) {
+    const MaskTable& mt = MaskTable::V1();
+    const std::string nul(1, '\0');
+    int exercised = 0, siblings = 0;
+    for (size_t i = 0; i < legacies.size(); i++) {
+        // keys that exist in the W/P trees: shared-prefix siblings in the verbatim U tree are the truncation hazard
+        json vf = FromRfc(splits[i]);
+        std::vector<std::pair<std::string, std::string>> targets;  // (top key, "" or child key)
+        for (const char* sec : {"world", "player"}) {
+            const json& tree = vf["sections"][sec]["data"]["data"];
+            for (auto it = tree.begin(); it != tree.end(); ++it) {
+                targets.push_back({it.key(), ""});
+                if (it.value().is_object())
+                    for (auto jt = it.value().begin(); jt != it.value().end(); ++jt) targets.push_back({it.key(), jt.key()});
+            }
+        }
+        json l = legacies[i];
+        json& data = l["sections"]["base"]["data"];
+        int n = 0;
+        for (const auto& tg : targets) {
+            json* level = &data;
+            if (!tg.second.empty()) {
+                if (!data.contains(tg.first) || !data[tg.first].is_object()) continue;
+                level = &data[tg.first];
+            }
+            const std::string k = tg.second.empty() ? tg.first : tg.second;
+            if (!tg.second.empty() ? false : !data.contains(tg.first)) continue;
+            for (const std::string& variant : {k + nul + "zz", k + nul, k + "zz", k + nul + k}) {
+                if (level->contains(variant)) continue;
+                (*level)[variant] = json::object({{"v", (int)(++n)}, {"k", variant}});
+                siblings++;
+            }
+        }
+        data[std::string()] = "empty-key";
+        data[nul] = "just-nul";
+        data[nul + nul] = "two-nuls";
+        data[std::string("a\0b", 3)] = 1;
+        data["a"] = 2;
+        data[std::string("a\0", 2)] = 3;
+        data[std::string("a\0c", 3)] = 4;
+        const json before = l;
+        json split, back;
+        CHECK(Run([&] { split = SplitRfc(l, mt, params[i]); }));
+        CHECK(l == before);
+        CHECK(Run([&] { back = RecombineRfc(split, mt); }));
+        CHECK_MSG(CanonicalBytes(back) == CanonicalBytes(l), "NUL/prefix key lost or merged in round trip");
+        const json& bd = back["sections"]["base"]["data"];
+        CHECK(bd.size() == data.size());
+        for (auto it = data.begin(); it != data.end(); ++it) CHECK_MSG(bd.contains(it.key()) && bd[it.key()] == it.value(), "key " + json(it.key()).dump());
+        for (const auto& kv : {std::make_pair(std::string("a\0b", 3), 1), std::make_pair(std::string("a"), 2), std::make_pair(std::string("a\0", 2), 3),
+                               std::make_pair(std::string("a\0c", 3), 4)})
+            CHECK(bd.contains(kv.first) && bd[kv.first] == kv.second);
+        // the canonical bytes escape NUL as \u0000 exactly like Python
+        CHECK(CanonicalBytes(json::object({{std::string("a\0b", 3), 1}})) == "{\"a\\u0000b\":1}");
+        exercised++;
+    }
+    std::printf("  embedded-NUL/prefix key siblings added: %d across %d vectors\n", siblings, exercised);
+    CHECK(exercised == (int)legacies.size() && siblings > 100);
+}
+
 static void CanonicalJsonAndIds(const std::vector<json>& splits, const std::vector<json>& legacies, const std::vector<SplitParams>& params) {
     const MaskTable& mt = MaskTable::V1();
     // canonical bytes: sorted keys, compact, UTF-8 unescaped, control characters \u00xx lowercase, no trailing newline
@@ -451,6 +512,7 @@ int main(int argc, char** argv) {
     CHECK(cov.codes.size() == 7);
     if (!acceptedLegacy.empty()) {
         PreservationAndImmutability(acceptedLegacy, acceptedParams);
+        EmbeddedNulAndPrefixKeys(acceptedSplit, acceptedLegacy, acceptedParams);
         CanonicalJsonAndIds(acceptedSplit, acceptedLegacy, acceptedParams);
         MalformedRobustness(acceptedSplit, acceptedLegacy, acceptedParams);
         MalformedFlagsAndClaims(acceptedSplit);

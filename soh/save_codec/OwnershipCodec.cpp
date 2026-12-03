@@ -19,7 +19,8 @@ namespace {
 using Obj = json::object_t;
 
 bool IsInt(const json& j) { return j.is_number_integer(); }  // excludes booleans and floats
-const json& Get(const json& o, const char* k) {
+// Keys are always compared as exact std::string values: JSON object keys may contain embedded NUL bytes.
+const json& Get(const json& o, const std::string& k) {
     static const json kNull;
     if (!o.is_object()) return kNull;
     auto it = o.find(k);
@@ -231,7 +232,7 @@ json Merge(const json& a, const json& b, bool strictLen) {
     if (b.is_null()) return a;
     if (a.is_object() && b.is_object()) {
         json out = json::object();
-        for (auto it = a.begin(); it != a.end(); ++it) out[it.key()] = Merge(it.value(), Get(b, it.key().c_str()), strictLen);
+        for (auto it = a.begin(); it != a.end(); ++it) out[it.key()] = Merge(it.value(), Get(b, it.key()), strictLen);
         for (auto it = b.begin(); it != b.end(); ++it)
             if (!a.contains(it.key())) out[it.key()] = Merge(json(), it.value(), strictLen);
         return out;

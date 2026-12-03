@@ -1,6 +1,6 @@
 # Standalone host-only build of the TASK-004 Checkpoint 3 ownership codec and its tests.
-# NOT part of the game build: this directory sits outside soh/CMakeLists.txt's soh/*.cpp globs and is not add_subdirectory'ed.
-#   cmake -S soh/save_codec -B /tmp/save_codec_build -DOOT_GOLDEN_DIR=<planning repo>/tools/golden && cmake --build /tmp/save_codec_build && ctest --test-dir /tmp/save_codec_build --output-on-failure
+# NOT part of the game build: this top-level directory is outside soh/, so soh/CMakeLists.txt's soh/*.cpp glob cannot match it, and it is not add_subdirectory'ed.
+#   cmake -S save_codec -B /tmp/save_codec_build -DOOT_GOLDEN_DIR=<planning repo>/tools/golden && cmake --build /tmp/save_codec_build && ctest --test-dir /tmp/save_codec_build --output-on-failure
 cmake_minimum_required(VERSION 3.16)
 project(ootsplit_codec CXX)
 set(CMAKE_CXX_STANDARD 17)

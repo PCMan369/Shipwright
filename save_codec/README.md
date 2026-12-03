@@ -1,9 +1,8 @@
-# soh/save_codec — TASK-004 Checkpoint 3: pure ownership codec
+# save_codec (top level) — TASK-004 Checkpoint 3: pure ownership codec
 
 Authorized by planning-repo decision D-037 (`PCMan369/oot-coop-planning`, `DECISIONS.md`). Branch `task-004-split-save`,
 cut from exactly `ad4168a4e46be941e51965c6b9ad7ad891310030`. **Not wired into the game**: nothing here is referenced by
-`SaveManager.cpp` or any game code, and this directory sits outside `soh/CMakeLists.txt`'s `soh/*.cpp` globs and is not
-`add_subdirectory`'d.
+`SaveManager.cpp` or any game code, and this is a top-level directory, outside `soh/` altogether, so no `soh/` source glob (`soh/CMakeLists.txt` line 137 globs `soh/*.cpp` relative to `soh/`) can pick it up, and it is not `add_subdirectory`'d. It was previously at `soh/save_codec`; that path was also not matched by the glob (verified with a configure probe), but it was moved out of `soh/` so the separation does not depend on how that glob is read.
 
 ## What it is
 `OwnershipCodec.{h,cpp}` is a line-for-line C++ port of the planning repo's Python reference
@@ -24,7 +23,7 @@ durability, SaveManager integration.
 
 ## Build and run (host-only, Linux x86_64)
 ```
-cmake -S soh/save_codec -B /tmp/save_codec_build -DOOT_GOLDEN_DIR=<oot-coop-planning>/tools/golden -DCMAKE_BUILD_TYPE=Release
+cmake -S save_codec -B /tmp/save_codec_build -DOOT_GOLDEN_DIR=<oot-coop-planning>/tools/golden -DCMAKE_BUILD_TYPE=Release
 cmake --build /tmp/save_codec_build && ctest --test-dir /tmp/save_codec_build --output-on-failure
 # sanitizers: add -DOOT_SANITIZE=ON
 ```

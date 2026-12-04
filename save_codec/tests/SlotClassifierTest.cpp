@@ -157,11 +157,41 @@ static void Classes() {
     { json j = p.split; j["sections"].erase("world"); j["sections"]["base"] = p.legacy["sections"]["base"]; expect(j, SlotClass::Inconsistent, true, "base + player"); }
     // D2: split form unsupported
     for (int ft : {1, 4, 5, 99}) { json j = p.split; j["fileType"] = ft; expect(j, SlotClass::Unsupported, true, "split fileType"); CHECK(cls(j).code == "unsupported_file_type"); }
+    { json j = p.split; j["fileType"] = 0.0; expect(j, SlotClass::Unsupported, true, "split fileType 0.0 (float, not an integer)"); CHECK(cls(j).code == "unsupported_file_type"); }
+    { json j = json::parse(CanonicalBytes(p.split)); std::string s = CanonicalBytes(j); size_t at = s.find("\"fileType\":0"); CHECK(at != std::string::npos);
+      if (at != std::string::npos) { s.replace(at, 12, "\"fileType\":0.0"); json f = json::parse(s); CHECK(f["fileType"].is_number_float()); expect(f, SlotClass::Unsupported, true, "parsed fileType 0.0"); } }
     for (const json& ft : {json("0"), json(0.5), json(nullptr), json(true), json::array()}) { json j = p.split; j["fileType"] = ft; expect(j, SlotClass::Unsupported, true, "split odd fileType"); }
     { json j = p.split; j["fileType"] = 0; expect(j, SlotClass::Split, true, "split explicit fileType 0"); }
     // D-041: an explicit integer fileType 0 is authoritative; section names alone do not make a split file Unsupported (the sections are preserved)
     { json j = p.split; j["sections"]["randomizer"] = {{"version", 1}, {"data", json::object()}}; expect(j, SlotClass::Split, true, "split+randomizer, fileType 0"); }
     { json j = p.split; j["sections"]["speedrun"] = {{"version", 1}, {"data", json::object()}}; expect(j, SlotClass::Split, true, "split+speedrun, fileType 0"); }
+    // the sections survive recombination unchanged (non-trivial data) when fileType is integer 0, alongside the unchanged remainder
+    for (const char* name : {"randomizer", "speedrun"}) {
+        for (bool both : {false, true}) {
+            json j = p.split;
+            const json extra = {{"version", 1}, {"data", {{"marker", json::array({1, 2, json::object({{"k", "v"}})})}, {"n", 7}}}};
+            j["sections"][name] = extra;
+            if (both) j["sections"][std::string(name) == "randomizer" ? "speedrun" : "randomizer"] = extra;
+            CHECK(j["fileType"] == 0 && j["fileType"].is_number_integer());
+            SlotClassification r = cls(j);
+            CHECK_MSG(r.cls == SlotClass::Split, std::string("preserve ") + name);
+            if (r.cls == SlotClass::Split) {
+                CHECK_MSG(r.legacy["sections"][name] == extra, std::string(name) + " section changed by recombine");
+                if (both) CHECK(r.legacy["sections"][std::string(name) == "randomizer" ? "speedrun" : "randomizer"] == extra);
+                CHECK(CanonicalBytes(r.legacy["sections"][name]) == CanonicalBytes(extra));
+                // everything else is exactly the plain recombine (nothing dropped, nothing added)
+                json want = cls(p.split).legacy, got = r.legacy;
+                for (const char* k : {"randomizer", "speedrun"}) { want["sections"].erase(k); got["sections"].erase(k); }
+                CHECK(want == got);
+                CHECK(r.legacy["fileType"] == 0);
+            }
+        }
+    }
+    // a section already present in a golden split vector (e.g. synthetic `speedrun`) comes back identical to its legacy file
+    for (auto& q : g_pairs) for (const char* name : {"randomizer", "speedrun"}) {
+        SlotClassification r = cls(q.split);
+        if (q.split["sections"].contains(name) && r.cls == SlotClass::Split) CHECK_MSG(r.legacy["sections"][name] == q.legacy["sections"][name], q.id + " " + name);
+    }
     { json j = p.split; j.erase("fileType"); expect(j, SlotClass::Split, true, "split fileType absent"); }
     { json j = p.split; j.erase("fileType"); j["sections"]["randomizer"] = {{"version", 1}, {"data", json::object()}}; expect(j, SlotClass::Unsupported, true, "split absent fileType + randomizer"); }
     // version skew inside split sections / metadata -> Incompatible (mask/schema), damage -> Damaged

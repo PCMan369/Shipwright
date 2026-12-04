@@ -145,7 +145,7 @@ static void Classes() {
         json s = p.split; s["version"] = v; expect(s, SlotClass::Incompatible, true, "split unknown version");
         CHECK(cls(s).code == "version");
     }
-    // legacy of every fileType and with randomizer/speedrun sections stays Legacy (D2: only split form is Unsupported)
+    // legacy of every fileType and with randomizer/speedrun sections stays Legacy (D2/D-041: only split form can be Unsupported)
     for (int ft : {0, 1, 4, 5, 99}) { json l = p.legacy; l["fileType"] = ft; expect(l, SlotClass::Legacy, false, "legacy fileType"); }
     { json l = p.legacy; l["sections"]["randomizer"] = {{"version", 1}, {"data", json::object()}}; expect(l, SlotClass::Legacy, false, "legacy+randomizer"); }
     { json l = p.legacy; l["sections"]["speedrun"] = {{"version", 1}, {"data", json::object()}}; expect(l, SlotClass::Legacy, false, "legacy+speedrun"); }
@@ -159,7 +159,7 @@ static void Classes() {
     for (int ft : {1, 4, 5, 99}) { json j = p.split; j["fileType"] = ft; expect(j, SlotClass::Unsupported, true, "split fileType"); CHECK(cls(j).code == "unsupported_file_type"); }
     for (const json& ft : {json("0"), json(0.5), json(nullptr), json(true), json::array()}) { json j = p.split; j["fileType"] = ft; expect(j, SlotClass::Unsupported, true, "split odd fileType"); }
     { json j = p.split; j["fileType"] = 0; expect(j, SlotClass::Split, true, "split explicit fileType 0"); }
-    // section names alone do not make a split file unsupported: every writer-produced vanilla split file carries a speedrun section
+    // D-041: an explicit integer fileType 0 is authoritative; section names alone do not make a split file Unsupported (the sections are preserved)
     { json j = p.split; j["sections"]["randomizer"] = {{"version", 1}, {"data", json::object()}}; expect(j, SlotClass::Split, true, "split+randomizer, fileType 0"); }
     { json j = p.split; j["sections"]["speedrun"] = {{"version", 1}, {"data", json::object()}}; expect(j, SlotClass::Split, true, "split+speedrun, fileType 0"); }
     { json j = p.split; j.erase("fileType"); expect(j, SlotClass::Split, true, "split fileType absent"); }

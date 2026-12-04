@@ -72,10 +72,11 @@ SlotClassification ClassifySlot(const json& file, const MaskTable& mt) {
             ok.cls = SlotClass::Legacy;
             return ok;
         }
-        // split form: D2 pre-check before any recombine work. The rule is the accepted codec's own (UnsupportedReason): only a
-        // non-vanilla fileType, or an absent fileType with a randomizer section (ambiguous), is unsupported. A `speedrun` or
-        // `randomizer` section next to fileType 0 is NOT: the pinned vanilla writer emits a speedrun section in every file
-        // (all golden split vectors carry one), so refusing on section names would refuse every file the splitter writes.
+        // split form: D2 as amended by D-041, checked before any recombine work. An explicit integer fileType 0 is authoritative:
+        // a randomizer or speedrun section beside it does NOT make the file Unsupported (those sections are preserved by the
+        // recombine). A present fileType that is nonzero or not an integer is Unsupported. If fileType is absent, a randomizer
+        // section is a conservative Unsupported refusal; otherwise the vanilla default applies. Section presence alone is not a
+        // reliable discriminator (the pinned SaveManager documents old vanilla saves that contain randomizer sections).
         if (!FileTypeIsVanilla(file)) return Refuse(SlotClass::Unsupported, true, "split form with a non-vanilla fileType (D2)", "unsupported_file_type");
         if (!file.contains("fileType") && sit->contains("randomizer"))
             return Refuse(SlotClass::Unsupported, true, "split form, fileType absent and a randomizer section present (ambiguous, D2)", "unsupported_file_type");

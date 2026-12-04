@@ -17,9 +17,21 @@ JSON, U and T data are preserved verbatim; no file IO, clock, randomness, `gSave
 edit it; regenerate it there (`tools/gen_mask_header.py`) and re-copy. The test checks that the table hashes it embeds reproduce
 the golden manifest's `tableSha256`.
 
-## Not included (out of scope for Checkpoint 3)
-Startup metadata (`meta_from_*`, P9), `ReplaceWorld`, `derive_created_at`, migration, format-aware load/write, copy/erase,
-durability, SaveManager integration.
+## Checkpoint 4 Step 1: slot classification, startup metadata, staged load (pure, still not wired into the game)
+- `SlotClassifier.h/.cpp`: `ClassifySlot(json) -> {cls, splitForm, reason, code, legacy}` with classes Legacy / Split / Damaged /
+  Incompatible / Inconsistent / Unsupported. Never throws, never mutates, no IO. Split files are recombined in memory only.
+  Top-level `version` other than 1 is Incompatible (D3). `Unsupported` follows the codec's own rule (non-vanilla `fileType`, or
+  `fileType` absent beside a `randomizer` section): a `speedrun`/`randomizer` section next to `fileType` 0 is **not** Unsupported,
+  because every writer-produced vanilla split file carries a `speedrun` section (deviation from the plan's D2 wording; flagged).
+- `SlotMeta.h/.cpp`: `ExtractSlotMeta` / `ExtractSlotMetaFromContainer`, the 23-key `META_KEYS` read set (vanilla only), mirroring
+  `splitlib.meta_from_blocks`; unreadable input returns `nullopt` with the same reason string the manifest's `expectedMeta.invalid` uses.
+- `StagedLoad.h`: header-only `StagedLoad(live, snapshotFn, restoreFn, steps)`; snapshot before step 0, restore on the first
+  throwing step, no exception escapes. State outside the snapshot is not restored (documented limit).
+- Tests: `tests/SlotClassifierTest.cpp` (`ootsplit_slot_test <golden-dir>`).
+
+## Not included (out of scope so far)
+`ReplaceWorld`, `derive_created_at`, migration, format-aware load/write, copy/erase, durability, SaveManager integration, and
+D-039's multi-participant WorldState merge (a separate future feature).
 
 ## Build and run (host-only, Linux x86_64)
 ```

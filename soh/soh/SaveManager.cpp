@@ -224,6 +224,7 @@ SaveManager::SaveManager() {
         info.requiresMasterQuest = 0;
         info.requiresOriginal = 0;
         info.slotStatus = SAVE_LOAD_OK;
+        info.splitFormat = false;
 
         info.buildVersionMajor = 0;
         info.buildVersionMinor = 0;
@@ -714,6 +715,7 @@ SaveManager::LoadPlan SaveManager::PrepareLoad(int fileNum) {
         plan.fileExists = std::filesystem::exists(fileName);
         if (!plan.fileExists) {
             plan.status = SAVE_LOAD_OK; // no file: an empty slot, nothing to refuse
+            fileMetaInfo[fileNum].splitFormat = false; // a genuinely absent file cannot be split
             return plan;
         }
         std::ifstream input(fileName);
@@ -732,6 +734,17 @@ SaveManager::LoadPlan SaveManager::PrepareLoad(int fileNum) {
     plan.status = SaveLoadStatusFromSlotClass(cls.cls);
     plan.splitForm = cls.splitForm;
     plan.detail = cls.reason;
+    {
+        // Track the physical format of this slot's file. splitForm (not just a loadable split) so a split-shaped file that was
+        // refused is still never overwritten by the legacy writer. A classified Legacy file clears the marker; anything that could
+        // not be identified (parse failure above, or a refusal that is not split-shaped) leaves the existing marker as it was.
+        std::lock_guard<std::mutex> guard(saveMtx);
+        if (cls.splitForm) {
+            fileMetaInfo[fileNum].splitFormat = true;
+        } else if (cls.cls == ootsplit::SlotClass::Legacy) {
+            fileMetaInfo[fileNum].splitFormat = false;
+        }
+    }
     if (cls.cls == ootsplit::SlotClass::Split) {
         plan.isSplit = true;
         plan.legacy = std::move(cls.legacy);
@@ -1424,6 +1437,13 @@ void SaveManager::InitFileMaxed() {
 
 void SaveManager::SaveFileThreaded(int fileNum, const SaveContext& saveContext, int sectionID) {
     std::lock_guard<std::mutex> guard(saveMtx);
+    // A write queued before this slot was recognized as split form must not overwrite it (re-checked here under saveMtx, before
+    // saveBlock is touched). Split saves stay read-only until Checkpoint 5 supplies a split-aware writer.
+    if (fileNum >= 0 && fileNum < MaxFiles && fileMetaInfo[fileNum].splitFormat) {
+        SPDLOG_ERROR("Save File - refusing to write slot {}: the file is in split format and the legacy writer must not touch it",
+                     fileNum);
+        return;
+    }
     SPDLOG_INFO("Save File - fileNum: {}", fileNum);
     // Needed for first time save, hasn't changed in forever anyway
     saveBlock["version"] = 1;
@@ -1488,6 +1508,18 @@ void SaveManager::SaveSection(int fileNum, int sectionID, bool threaded) {
     if (sectionID >= sectionIndex) {
         SPDLOG_ERROR("SaveSection: Section ID not registered.");
         return;
+    }
+
+    // Split-format saves are read-only until Checkpoint 5: refuse before taking a snapshot or queuing a worker. (The worker
+    // re-checks under saveMtx for writes queued before the marker was set.) saveMtx must not be held by the caller here.
+    if (fileNum >= 0 && fileNum < MaxFiles) {
+        std::lock_guard<std::mutex> guard(saveMtx);
+        if (fileMetaInfo[fileNum].splitFormat) {
+            SPDLOG_ERROR("SaveSection: refusing to save slot {} section {}: the file is in split format (read-only until the split "
+                         "writer exists)",
+                         fileNum, sectionID);
+            return;
+        }
     }
 
     auto saveContext = std::make_shared<SaveContext>(gSaveContext);
@@ -2693,7 +2725,10 @@ void SaveManager::CopyZeldaFile(int from, int to) {
 #else
     std::filesystem::copy_file(GetFileName(from), GetFileName(to));
 #endif
-    fileMetaInfo[to] = fileMetaInfo[from];
+    {
+        std::lock_guard<std::mutex> guard(saveMtx);
+        fileMetaInfo[to] = fileMetaInfo[from]; // carries splitFormat and slotStatus with the metadata
+    }
 }
 
 void SaveManager::DeleteZeldaFile(int fileNum) {
@@ -2704,6 +2739,13 @@ void SaveManager::DeleteZeldaFile(int fileNum) {
     fileMetaInfo[fileNum].quest = QUEST_NORMAL;
     fileMetaInfo[fileNum].requiresMasterQuest = false;
     fileMetaInfo[fileNum].requiresOriginal = false;
+    {
+        // The file is gone: the slot is empty again, so it is neither split-format nor an unloadable file (a non-OK slotStatus
+        // would keep the file-select guards treating the empty slot as occupied).
+        std::lock_guard<std::mutex> guard(saveMtx);
+        fileMetaInfo[fileNum].splitFormat = false;
+        fileMetaInfo[fileNum].slotStatus = SAVE_LOAD_OK;
+    }
     GameInteractor::Instance->ExecuteHooks<GameInteractor::OnDeleteFile>(fileNum);
 }
 

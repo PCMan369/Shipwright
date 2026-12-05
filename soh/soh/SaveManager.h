@@ -39,6 +39,12 @@ typedef struct {
     // State of the file on disk for this slot. A slot with no file is SAVE_LOAD_OK (and !valid). valid == false together with
     // slotStatus != SAVE_LOAD_OK means "a file exists but cannot be loaded": it is not an empty slot.
     SaveLoadStatus slotStatus;
+    // The physical file for this slot is in split form (world/player sections), including split-shaped files that were refused
+    // as unsupported/inconsistent/damaged. Until Checkpoint 5 provides a split writer, the legacy writer must never touch such a
+    // file, so SaveSection/SaveFileThreaded refuse to save while this is set. Set from PrepareLoad (startup scan and every load
+    // attempt), cleared by a classified Legacy file, an absent file or deleting the file; preserved when a file cannot be
+    // identified. Read/written under SaveManager::saveMtx. Follows the metadata on copy (fileMetaInfo[to] = fileMetaInfo[from]).
+    bool splitFormat;
 } SaveFileMetaInfo;
 
 typedef enum {

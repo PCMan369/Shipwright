@@ -710,14 +710,17 @@ static bool FillVanillaMetaFromExtracted(SaveFileMetaInfo& info, const nlohmann:
 SaveManager::LoadPlan SaveManager::PrepareLoad(int fileNum) {
     LoadPlan plan;
     std::filesystem::path fileName = GetFileName(fileNum);
+    // saveMtx is held for the whole function: reading/parsing the file, classifying it and updating the splitFormat marker are one
+    // atomic step with respect to SaveFileThreaded, so a writer can never see a file whose marker has not caught up with it.
+    // Callers must not hold saveMtx (it is not recursive); ClassifySlot is pure and takes no locks.
+    std::lock_guard<std::mutex> guard(saveMtx);
+    plan.fileExists = std::filesystem::exists(fileName);
+    if (!plan.fileExists) {
+        plan.status = SAVE_LOAD_OK; // no file: an empty slot, nothing to refuse
+        fileMetaInfo[fileNum].splitFormat = false; // a genuinely absent file cannot be split
+        return plan;
+    }
     {
-        std::lock_guard<std::mutex> guard(saveMtx);
-        plan.fileExists = std::filesystem::exists(fileName);
-        if (!plan.fileExists) {
-            plan.status = SAVE_LOAD_OK; // no file: an empty slot, nothing to refuse
-            fileMetaInfo[fileNum].splitFormat = false; // a genuinely absent file cannot be split
-            return plan;
-        }
         std::ifstream input(fileName);
         try {
             input >> plan.file;
@@ -726,7 +729,7 @@ SaveManager::LoadPlan SaveManager::PrepareLoad(int fileNum) {
             plan.detail = e.what();
             plan.file = nlohmann::json::object();
             plan.status = SAVE_LOAD_DAMAGED;
-            return plan;
+            return plan; // format unidentifiable: the existing splitFormat marker is preserved
         }
     }
     ootsplit::SlotClassification cls = ootsplit::ClassifySlot(plan.file);
@@ -734,16 +737,13 @@ SaveManager::LoadPlan SaveManager::PrepareLoad(int fileNum) {
     plan.status = SaveLoadStatusFromSlotClass(cls.cls);
     plan.splitForm = cls.splitForm;
     plan.detail = cls.reason;
-    {
-        // Track the physical format of this slot's file. splitForm (not just a loadable split) so a split-shaped file that was
-        // refused is still never overwritten by the legacy writer. A classified Legacy file clears the marker; anything that could
-        // not be identified (parse failure above, or a refusal that is not split-shaped) leaves the existing marker as it was.
-        std::lock_guard<std::mutex> guard(saveMtx);
-        if (cls.splitForm) {
-            fileMetaInfo[fileNum].splitFormat = true;
-        } else if (cls.cls == ootsplit::SlotClass::Legacy) {
-            fileMetaInfo[fileNum].splitFormat = false;
-        }
+    // Track the physical format of this slot's file. splitForm (not just a loadable split) so a split-shaped file that was
+    // refused is still never overwritten by the legacy writer. A classified Legacy file clears the marker; anything that could
+    // not be identified (parse failure above, or a refusal that is not split-shaped) leaves the existing marker as it was.
+    if (cls.splitForm) {
+        fileMetaInfo[fileNum].splitFormat = true;
+    } else if (cls.cls == ootsplit::SlotClass::Legacy) {
+        fileMetaInfo[fileNum].splitFormat = false;
     }
     if (cls.cls == ootsplit::SlotClass::Split) {
         plan.isSplit = true;
@@ -2719,16 +2719,16 @@ void SaveManager::LoadStruct(const std::string& name, LoadStructFunc func) {
 
 void SaveManager::CopyZeldaFile(int from, int to) {
     assert(std::filesystem::exists(GetFileName(from)));
-    DeleteZeldaFile(to);
+    DeleteZeldaFile(to); // takes and releases saveMtx itself; must run before the lock below (not recursive)
+    // Hold saveMtx across the physical copy AND the metadata transfer so SaveFileThreaded cannot write to `to` in between
+    // (after a split file has been copied but before its splitFormat marker arrives).
+    std::lock_guard<std::mutex> guard(saveMtx);
 #if defined(__WIIU__) || defined(__SWITCH__)
     copy_file(GetFileName(from).c_str(), GetFileName(to).c_str());
 #else
     std::filesystem::copy_file(GetFileName(from), GetFileName(to));
 #endif
-    {
-        std::lock_guard<std::mutex> guard(saveMtx);
-        fileMetaInfo[to] = fileMetaInfo[from]; // carries splitFormat and slotStatus with the metadata
-    }
+    fileMetaInfo[to] = fileMetaInfo[from]; // carries splitFormat and slotStatus with the metadata
 }
 
 void SaveManager::DeleteZeldaFile(int fileNum) {

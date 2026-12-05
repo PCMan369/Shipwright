@@ -2,6 +2,7 @@
 #include <fstream>
 #include <filesystem>
 #include <array>
+#include <optional>
 #include <mutex>
 #ifdef _WIN32
 #include <io.h>
@@ -23,6 +24,9 @@
 #include "soh/Enhancements/randomizer/settings.h"
 #include "ResourceManagerHelpers.h"
 #include "soh/SohGui/SohGui.hpp"
+// Pure slot classification / metadata (TASK-004). Relative path: the sources are added to the game build in Step 7.
+#include "../../save_codec/SlotClassifier.h"
+#include "../../save_codec/SlotMeta.h"
 
 extern "C" {
 #include "z64.h"
@@ -214,6 +218,7 @@ SaveManager::SaveManager() {
         info.quest = QUEST_NORMAL;
         info.requiresMasterQuest = 0;
         info.requiresOriginal = 0;
+        info.slotStatus = SAVE_LOAD_OK;
 
         info.buildVersionMajor = 0;
         info.buildVersionMinor = 0;
@@ -612,28 +617,177 @@ static void RegisterUnreadableSavePopup(int fileNum) {
                                                  "The file has been left on disk untouched.");
 }
 
+static void RegisterRefusedSavePopup(int fileNum, SaveLoadStatus status, const std::string& detail) {
+    const char* why = "could not be read";
+    switch (status) {
+        case SAVE_LOAD_INCOMPATIBLE:
+            why = "was saved by an incompatible version of the game";
+            break;
+        case SAVE_LOAD_INCONSISTENT:
+            why = "has inconsistent contents (both a combined and a split save layout)";
+            break;
+        case SAVE_LOAD_UNSUPPORTED:
+            why = "is a split-format save type this version does not support";
+            break;
+        default:
+            break;
+    }
+    SohGui::RegisterPopup("Unreadable Save", "The file in slot " + std::to_string(fileNum + 1) + " " + why +
+                                                 ", so the slot cannot be loaded.\n" + detail + "\n" +
+                                                 "The file has been left on disk untouched.");
+}
+
+static SaveLoadStatus SaveLoadStatusFromSlotClass(ootsplit::SlotClass cls) {
+    switch (cls) {
+        case ootsplit::SlotClass::Legacy:
+        case ootsplit::SlotClass::Split:
+            return SAVE_LOAD_OK;
+        case ootsplit::SlotClass::Incompatible:
+            return SAVE_LOAD_INCOMPATIBLE;
+        case ootsplit::SlotClass::Inconsistent:
+            return SAVE_LOAD_INCONSISTENT;
+        case ootsplit::SlotClass::Unsupported:
+            return SAVE_LOAD_UNSUPPORTED;
+        case ootsplit::SlotClass::Damaged:
+            break;
+    }
+    return SAVE_LOAD_DAMAGED;
+}
+
+// Copies the 23 extracted metadata fields (ootsplit::ExtractSlotMeta, vanilla only) into a slot's meta info. Same field-by-field
+// result as the legacy inline scan for a vanilla file. On any type error the slot is left invalid and false is returned.
+static bool FillVanillaMetaFromExtracted(SaveFileMetaInfo& info, const nlohmann::json& m) {
+    try {
+        info.deaths = m.at("deaths").get<u16>();
+        for (int i = 0; i < ARRAY_COUNT(info.playerName); i++) {
+            info.playerName[i] = m.at("playerName").at(i).get<u8>();
+        }
+        info.healthCapacity = m.at("healthCapacity").get<u16>();
+        info.questItems = m.at("questItems").get<u32>();
+        for (int i = 0; i < ARRAY_COUNT(info.inventoryItems); i++) {
+            info.inventoryItems[i] = m.at("inventoryItems").at(i).get<u8>();
+        }
+        info.equipment = m.at("equipment").get<u16>();
+        info.upgrades = m.at("upgrades").get<u32>();
+        info.isMagicAcquired = m.at("isMagicAcquired").get<u8>();
+        info.isDoubleMagicAcquired = m.at("isDoubleMagicAcquired").get<u8>();
+        info.rupees = m.at("rupees").get<s16>();
+        info.gsTokens = m.at("gsTokens").get<s16>();
+        info.isDoubleDefenseAcquired = m.at("isDoubleDefenseAcquired").get<u8>();
+        info.filenameLanguage = m.at("filenameLanguage").get<s32>();
+        info.defense = m.at("defense").get<s8>();
+        info.health = m.at("health").get<u16>();
+        const bool isMasterQuest = m.at("requiresMasterQuest").get<bool>();
+        info.requiresOriginal = !isMasterQuest;
+        info.requiresMasterQuest = isMasterQuest;
+        info.quest = isMasterQuest ? QUEST_MASTER : QUEST_NORMAL;
+        info.gregFound = false;
+        info.hasWallet = true;
+        info.triforcePieces = 0;
+        info.maxTriforcePieces = 0;
+        info.hasFishingRod = true;
+        info.fishingPoleShuffled = false;
+        info.buildVersionMajor = m.at("buildVersionMajor").get<s16>();
+        info.buildVersionMinor = m.at("buildVersionMinor").get<s16>();
+        info.buildVersionPatch = m.at("buildVersionPatch").get<s16>();
+        SohUtils::CopyStringToCharArray(info.buildVersion, m.at("buildVersion").get<std::string>(),
+                                        ARRAY_COUNT(info.buildVersion));
+        info.valid = true;
+        return true;
+    } catch (const std::exception&) {
+        info.valid = false;
+        return false;
+    }
+}
+
+// Reads and classifies a slot file. No side effects beyond logging: nothing is written, renamed or loaded into game state.
+SaveManager::LoadPlan SaveManager::PrepareLoad(int fileNum) {
+    LoadPlan plan;
+    std::filesystem::path fileName = GetFileName(fileNum);
+    {
+        std::lock_guard<std::mutex> guard(saveMtx);
+        plan.fileExists = std::filesystem::exists(fileName);
+        if (!plan.fileExists) {
+            plan.status = SAVE_LOAD_OK; // no file: an empty slot, nothing to refuse
+            return plan;
+        }
+        std::ifstream input(fileName);
+        try {
+            input >> plan.file;
+            plan.parsed = true;
+        } catch (const std::exception& e) {
+            plan.detail = e.what();
+            plan.file = nlohmann::json::object();
+            plan.status = SAVE_LOAD_DAMAGED;
+            return plan;
+        }
+    }
+    ootsplit::SlotClassification cls = ootsplit::ClassifySlot(plan.file);
+    plan.classification = ootsplit::SlotClassName(cls.cls);
+    plan.status = SaveLoadStatusFromSlotClass(cls.cls);
+    plan.splitForm = cls.splitForm;
+    plan.detail = cls.reason;
+    if (cls.cls == ootsplit::SlotClass::Split) {
+        plan.isSplit = true;
+        plan.legacy = std::move(cls.legacy);
+    }
+    return plan;
+}
+
 void SaveManager::StartupCheckAndInitMeta(int fileNum) {
     SPDLOG_INFO("Init Meta - fileNum: {}", fileNum);
     std::filesystem::path fileName = GetFileName(fileNum);
+    fileMetaInfo[fileNum].slotStatus = SAVE_LOAD_OK;
 
-    nlohmann::json metaSaveBlock = nlohmann::json::object();
-    {
-        std::lock_guard<std::mutex> guard(saveMtx);
-        std::ifstream input(fileName);
-        try {
-            input >> metaSaveBlock;
-        } catch (const std::exception& e) {
-            SPDLOG_ERROR("Save at {} could not be parsed: {}", fileName.string(), e.what());
-            RegisterUnreadableSavePopup(fileNum);
-            return;
-        }
+    LoadPlan plan = PrepareLoad(fileNum);
+    if (!plan.fileExists) {
+        return; // vanished between the exists() check and now: nothing to scan
     }
-    if (!metaSaveBlock.contains("version")) {
-        SPDLOG_ERROR("Save at {} contains no version", fileName.string());
-        assert(false);
+    if (!plan.parsed) {
+        SPDLOG_ERROR("Save at {} could not be parsed: {}", fileName.string(), plan.detail);
+        fileMetaInfo[fileNum].slotStatus = SAVE_LOAD_DAMAGED;
+        RegisterUnreadableSavePopup(fileNum);
+        return;
+    }
+    if (plan.status != SAVE_LOAD_OK) {
+        fileMetaInfo[fileNum].slotStatus = plan.status;
+        if (plan.status == SAVE_LOAD_DAMAGED && !plan.splitForm && !plan.file.is_object()) {
+            // not even a JSON object: same as an unparseable file
+            RegisterUnreadableSavePopup(fileNum);
+        } else if (plan.status == SAVE_LOAD_DAMAGED && !plan.splitForm && !plan.file.contains("version")) {
+            // pre-existing behavior for a legacy-shaped file with no version: log and hide the slot, no popup
+            SPDLOG_ERROR("Save at {} contains no version", fileName.string());
+            assert(false);
+        } else {
+            SPDLOG_ERROR("Save at {} refused ({}): {}", fileName.string(), plan.classification, plan.detail);
+            RegisterRefusedSavePopup(fileNum, plan.status, plan.detail);
+        }
+        // Never rewrite, rename or quarantine here: the file stays on disk exactly as found.
         return;
     }
 
+    if (plan.isSplit) {
+        // Split form: metadata comes from the in-memory recombined legacy form. None of the legacy rewrite/rename handling
+        // below applies, and nothing is written, so a split file can never be rewritten or renamed by the startup scan.
+        std::string metaErr;
+        std::optional<nlohmann::json> meta = ootsplit::ExtractSlotMetaFromContainer(plan.legacy, &metaErr);
+        if (!meta.has_value()) {
+            SPDLOG_ERROR("Save at {} could not be read: {}", fileName.string(), metaErr);
+            fileMetaInfo[fileNum].valid = false;
+            fileMetaInfo[fileNum].slotStatus = SAVE_LOAD_DAMAGED;
+            RegisterUnreadableSavePopup(fileNum);
+            return;
+        }
+        if (!FillVanillaMetaFromExtracted(fileMetaInfo[fileNum], *meta)) {
+            SPDLOG_ERROR("Save at {} could not be read: unexpected metadata types", fileName.string());
+            fileMetaInfo[fileNum].slotStatus = SAVE_LOAD_DAMAGED;
+            RegisterUnreadableSavePopup(fileNum);
+        }
+        return;
+    }
+
+    // Legacy form (any fileType): the pre-existing handling, unchanged except that the file was read by PrepareLoad.
+    nlohmann::json metaSaveBlock = std::move(plan.file);
     nlohmann::json& sections = metaSaveBlock["sections"];
     if (sections.contains("randomizer")) {
         // Old vanilla saves had a randomizer section from shared save block, so having section doesn't make a file
@@ -688,6 +842,20 @@ void SaveManager::StartupCheckAndInitMeta(int fileNum) {
     }
     int fileType = metaSaveBlock.value("fileType", (int)FILE_TYPE_SAVE_VANILLA);
     bool isRando = fileType == FILE_TYPE_SAVE_RANDO;
+
+    if (fileType == FILE_TYPE_SAVE_VANILLA) {
+        // Vanilla legacy slots use the same pure extractor as split slots, so both paths yield identical metadata.
+        std::string metaErr;
+        std::optional<nlohmann::json> meta = ootsplit::ExtractSlotMetaFromContainer(metaSaveBlock, &metaErr);
+        if (meta.has_value() && FillVanillaMetaFromExtracted(fileMetaInfo[fileNum], *meta)) {
+            return;
+        }
+        SPDLOG_ERROR("Save at {} could not be read: {}", fileName.string(), metaErr);
+        fileMetaInfo[fileNum].valid = false;
+        fileMetaInfo[fileNum].slotStatus = SAVE_LOAD_DAMAGED;
+        RegisterUnreadableSavePopup(fileNum);
+        return;
+    }
 
     // Keys that came and went between base section versions are read with defaults, the rest are covered by the
     // catch: a file we can't make sense of is left on disk and hidden rather than taking the game down.
@@ -765,6 +933,7 @@ void SaveManager::StartupCheckAndInitMeta(int fileNum) {
     } catch (const std::exception& e) {
         SPDLOG_ERROR("Save at {} could not be read: {}", fileName.string(), e.what());
         fileMetaInfo[fileNum].valid = false;
+        fileMetaInfo[fileNum].slotStatus = SAVE_LOAD_DAMAGED;
         RegisterUnreadableSavePopup(fileNum);
     }
 }

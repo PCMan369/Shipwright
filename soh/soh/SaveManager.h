@@ -3,6 +3,19 @@
 #include "z64save.h"
 
 #define SECTION_PARENT_NONE -1
+
+// Outcome of reading one save slot from disk (TASK-004 Checkpoint 4, D-040/D-041). Anything other than SAVE_LOAD_OK on an
+// existing file means the file was refused and left untouched on disk. SAVE_LOAD_LOADER_FAILED is reserved for the load path
+// (a section loader threw after validation); the startup scan never produces it.
+typedef enum {
+    SAVE_LOAD_OK = 0,
+    SAVE_LOAD_INCOMPATIBLE,  // unknown top-level save version, or a mask/schema/section version this build cannot read
+    SAVE_LOAD_INCONSISTENT,  // `base` beside `world`/`player`
+    SAVE_LOAD_UNSUPPORTED,   // split form whose fileType is not vanilla (D-041)
+    SAVE_LOAD_DAMAGED,       // unreadable or structurally broken file
+    SAVE_LOAD_LOADER_FAILED, // validation passed but a section loader threw (set by the load path only)
+} SaveLoadStatus;
+
 typedef struct {
     u8 valid;
     u16 deaths;
@@ -35,6 +48,9 @@ typedef struct {
     u8 maxTriforcePieces;
     bool hasFishingRod;
     bool fishingPoleShuffled;
+    // State of the file on disk for this slot. A slot with no file is SAVE_LOAD_OK (and !valid). valid == false together with
+    // slotStatus != SAVE_LOAD_OK means "a file exists but cannot be loaded": it is not an empty slot.
+    SaveLoadStatus slotStatus;
 } SaveFileMetaInfo;
 
 typedef enum {
@@ -153,6 +169,24 @@ class SaveManager {
 
     static const int MaxFiles = 3;
     std::array<SaveFileMetaInfo, MaxFiles> fileMetaInfo;
+
+    // Result of PrepareLoad: the file read, parsed and classified, with NO side effects (no gSaveContext, no globals, no file
+    // writes/renames, no popups). `legacy` is the recombined legacy-form container and is set only for split files; use
+    // LegacyForm() to get the legacy-form container for either kind.
+    struct LoadPlan {
+        SaveLoadStatus status = SAVE_LOAD_DAMAGED;
+        bool fileExists = false;
+        bool parsed = false;          // the file was read and parsed as JSON
+        bool splitForm = false;       // the file is in split form (never to be rewritten or renamed by the game)
+        bool isSplit = false;         // classified as a loadable split save (status OK)
+        std::string classification;   // "legacy" | "split" | "damaged" | ... (empty if not parsed)
+        std::string detail;           // human-readable reason for logs/popups
+        nlohmann::json file;          // the parsed file exactly as on disk
+        nlohmann::json legacy;        // recombined legacy container, split files only
+        const nlohmann::json& LegacyForm() const { return isSplit ? legacy : file; }
+    };
+    // Read, parse and classify slot `fileNum` without touching any game or file state. Safe to call at any time.
+    LoadPlan PrepareLoad(int fileNum);
 
   private:
     std::filesystem::path GetFileName(int fileNum);

@@ -68,6 +68,11 @@ SlotClassification ClassifySlot(const json& file, const MaskTable& mt) {
         if (state == "legacy") {
             const json& base = (*sit)["base"];
             if (!base.is_object() || !base.contains("data")) return Refuse(SlotClass::Damaged, false, "sections.base has no data");
+            auto bv = base.find("version");
+            if (bv == base.end() || !(bv->is_number_integer() || bv->is_number_unsigned()))
+                return Refuse(SlotClass::Damaged, false, "sections.base.version missing or not an integer");
+            if (*bv < kMinBaseLoaderVersion || *bv > kMaxBaseLoaderVersion)
+                return Refuse(SlotClass::Incompatible, false, "unsupported base section version (this build reads 1-4)", "version");
             SlotClassification ok;
             ok.cls = SlotClass::Legacy;
             return ok;

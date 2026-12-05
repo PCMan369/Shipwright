@@ -139,6 +139,19 @@ static void Classes() {
     { json j = p.legacy; j["sections"] = json::object(); expect(j, SlotClass::Damaged, false, "no base/world/player"); }
     { json j = p.legacy; j["sections"]["base"] = 3; expect(j, SlotClass::Damaged, false, "base not object"); }
     { json j = p.legacy; j["sections"]["base"].erase("data"); expect(j, SlotClass::Damaged, false, "base no data"); }
+    // base section loader version (legacy form): 1-4 stay Legacy, missing/malformed is Damaged, other integers Incompatible
+    for (int v : {1, 2, 3, 4}) { json l = p.legacy; l["sections"]["base"]["version"] = v; expect(l, SlotClass::Legacy, false, "base version 1-4"); }
+    for (int ft : {0, 1, 4}) for (int v : {1, 4}) { json l = p.legacy; l["fileType"] = ft; l["sections"]["base"]["version"] = v; expect(l, SlotClass::Legacy, false, "rando/speedrun/vanilla legacy base 1-4"); }
+    { json l = p.legacy; l["sections"]["base"].erase("version"); expect(l, SlotClass::Damaged, false, "base version missing"); }
+    for (const json& v : {json(nullptr), json("4"), json(4.0), json(true), json::array(), json::object(), json(2.5)}) {
+        json l = p.legacy; l["sections"]["base"]["version"] = v; expect(l, SlotClass::Damaged, false, "base version malformed");
+    }
+    for (int64_t v : {(int64_t)0, (int64_t)5, (int64_t)-1, (int64_t)100, (int64_t)9223372036854775807LL}) {
+        json l = p.legacy; l["sections"]["base"]["version"] = v; expect(l, SlotClass::Incompatible, false, "base version unsupported"); CHECK(cls(l).code == "version");
+        for (int ft : {1, 4}) { json r = l; r["fileType"] = ft; expect(r, SlotClass::Incompatible, false, "rando/speedrun legacy unsupported base version is refused too"); }
+    }
+    // the randomizer section's own version is not part of this rule (the pinned loader coerces it to 1)
+    { json l = p.legacy; l["fileType"] = 1; l["sections"]["randomizer"] = {{"version", 7}, {"data", json::object()}}; expect(l, SlotClass::Legacy, false, "randomizer section version untouched"); }
     // D3: top-level versions
     for (int64_t v : {(int64_t)0, (int64_t)2, (int64_t)-1, (int64_t)1000000, (int64_t)9223372036854775807LL}) {
         json l = p.legacy; l["version"] = v; expect(l, SlotClass::Incompatible, false, "legacy unknown version");
@@ -296,7 +309,7 @@ static void Meta() {
     { json b = base; b["inventory"]["items"] = json::array({1}); CHECK(!ExtractSlotMeta(b, stats, json(nullptr)).has_value()); }
     { json b = base; b["inventory"] = 3; CHECK(!ExtractSlotMeta(b, stats, json(nullptr)).has_value()); }
     for (const json& bad : {json(nullptr), json(3), json::array(), json("x")}) CHECK(!ExtractSlotMeta(bad, stats, json(nullptr)).has_value());
-    // longer arrays are truncated to 8 / 24 like the pinned scan
+    // longer arrays: the pinned scan already read only the first 8 playerName and 24 inventory.items entries
     { json b = base; for (int i = 0; i < 5; i++) { b["playerName"].push_back(i); b["inventory"]["items"].push_back(i); }
       auto r = ExtractSlotMeta(b, stats, json(nullptr)); CHECK(r && (*r)["playerName"].size() == 8 && (*r)["inventoryItems"].size() == 24 && *r == p.meta); }
     // defaults and fallbacks
@@ -309,13 +322,26 @@ static void Meta() {
     }
     { json s = {{"buildVersionMajor", 8}, {"buildVersionMinor", 1}, {"buildVersionPatch", 2}, {"buildVersion", "x"}};
       auto r = ExtractSlotMeta(base, s, json(nullptr)); CHECK(r && (*r)["buildVersionMajor"] == 8 && (*r)["buildVersion"] == "x"); }
-    // master quest truthiness (the reference's `not mq` / `bool(mq)`)
-    struct { json v; bool mq; } mqs[] = {{json(true), true}, {json(false), false}, {json(nullptr), false}, {json(0), false}, {json(1), true},
-                                         {json(""), false}, {json("a"), true}, {json::array(), false}, {json::array({0}), true}, {json::object(), false}};
-    for (auto& c : mqs) {
-        json b = base; b["isMasterQuest"] = c.v;
+    // isMasterQuest follows the pinned `value("isMasterQuest", false)`: absent -> false, a JSON boolean is taken as is, anything
+    // else is an unreadable slot (no Python-style truthiness)
+    {
+        json b = base; b.erase("isMasterQuest");
         auto r = ExtractSlotMeta(b, stats, json(nullptr));
-        CHECK_MSG(r && (*r)["requiresMasterQuest"] == c.mq && (*r)["requiresOriginal"] == !c.mq && (*r)["quest"] == (c.mq ? 1 : 0), c.v.dump());
+        CHECK(r && (*r)["requiresMasterQuest"] == false && (*r)["requiresOriginal"] == true && (*r)["quest"] == 0);
+    }
+    for (bool mq : {true, false}) {  // old scan: requiresOriginal = !mq, requiresMasterQuest = mq, quest = mq ? QUEST_MASTER(1) : QUEST_NORMAL(0)
+        json b = base; b["isMasterQuest"] = mq;
+        auto r = ExtractSlotMeta(b, stats, json(nullptr));
+        CHECK(r && (*r)["requiresMasterQuest"] == mq && (*r)["requiresOriginal"] == !mq && (*r)["quest"] == (mq ? 1 : 0));
+        CHECK(r && (*r)["requiresMasterQuest"].is_boolean() && (*r)["requiresOriginal"].is_boolean());
+    }
+    for (const json& bad : {json(nullptr), json(0), json(1), json(2), json(-1), json(1.0), json(0.0), json(""), json("true"), json("a"),
+                            json::array(), json::array({0}), json::object(), json::object({{"a", 1}})}) {
+        json b = base; b["isMasterQuest"] = bad;
+        std::string e;
+        CHECK_MSG(!ExtractSlotMeta(b, stats, json(nullptr), &e).has_value() && !e.empty(), "malformed isMasterQuest " + bad.dump());
+        json c = p.legacy; c["sections"]["base"]["data"]["isMasterQuest"] = bad;
+        CHECK_MSG(!ExtractSlotMetaFromContainer(c).has_value(), "container malformed isMasterQuest " + bad.dump());
     }
     // container wrapper: absent sohStats ok; absent base/data is an error; a non-object container is an error
     { json c = p.legacy; c["sections"].erase("sohStats"); CHECK(ExtractSlotMetaFromContainer(c).has_value()); }

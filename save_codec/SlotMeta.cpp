@@ -35,17 +35,6 @@ json Get(const json& o, const char* key, json dflt) {
     return it == o.end() ? dflt : *it;
 }
 
-// Python truthiness of a JSON value (the reference does `not mq` / `bool(mq)`).
-bool Truthy(const json& v) {
-    if (v.is_null()) return false;
-    if (v.is_boolean()) return v.get<bool>();
-    if (v.is_number_integer() || v.is_number_unsigned()) return v != 0;
-    if (v.is_number_float()) return v.get<double>() != 0.0;
-    if (v.is_string()) return !v.get_ref<const std::string&>().empty();  // json::empty() is always false for strings
-    if (v.is_array() || v.is_object()) return !v.empty();
-    return true;
-}
-
 }  // namespace
 
 std::optional<json> ExtractSlotMeta(const json& b, const json& statsData, const json& fileType, std::string* error) {
@@ -66,7 +55,11 @@ std::optional<json> ExtractSlotMeta(const json& b, const json& statsData, const 
         m["defense"] = Req(inv, "defenseHearts", "base.inventory");
         m["isDoubleDefenseAcquired"] = Get(b, "isDoubleDefenseAcquired", Get(b, "doubleDefense", json(0)));
         m["filenameLanguage"] = Get(b, "filenameLanguage", json(0));
-        const bool mq = Truthy(Get(b, "isMasterQuest", json(false)));
+        // The pinned scan is `baseBlock.value("isMasterQuest", false)`: absent -> false; present must be a JSON boolean (null, numbers,
+        // strings, arrays and objects make nlohmann throw, i.e. the slot is unreadable). No truthiness coercion.
+        const json mqv = Get(b, "isMasterQuest", json(false));
+        if (!mqv.is_boolean()) throw MetaFail{"base.isMasterQuest is not a boolean"};
+        const bool mq = mqv.get<bool>();
         m["requiresOriginal"] = !mq;
         m["requiresMasterQuest"] = mq;
         m["quest"] = mq ? 1 : 0;  // QUEST_MASTER : QUEST_NORMAL

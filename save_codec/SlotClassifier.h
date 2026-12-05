@@ -29,6 +29,12 @@ const char* SlotClassName(SlotClass c);  // "legacy" | "split" | "damaged" | "in
 // The only top-level `version` the pinned SaveManager::LoadFile accepts (`case 1`); anything else is Incompatible.
 constexpr int64_t kSupportedTopLevelVersion = 1;
 
+// Base section loader versions the pinned SaveManager registers (LoadBaseVersion1..4). A legacy file whose base.version is
+// another integer is Incompatible (the pinned loader would assert(false) and silently skip the section); a missing or
+// non-integer base.version is Damaged (the pinned loader would throw on it).
+constexpr int64_t kMinBaseLoaderVersion = 1;
+constexpr int64_t kMaxBaseLoaderVersion = 4;
+
 struct SlotClassification {
     SlotClass cls = SlotClass::Damaged;
     // True when the file is in split form (world and/or player present, or base beside them). Such a file must never be

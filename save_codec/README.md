@@ -20,12 +20,12 @@ the golden manifest's `tableSha256`.
 ## Checkpoint 4 Step 1: slot classification, startup metadata, staged load (pure, still not wired into the game)
 - `SlotClassifier.h/.cpp`: `ClassifySlot(json) -> {cls, splitForm, reason, code, legacy}` with classes Legacy / Split / Damaged /
   Incompatible / Inconsistent / Unsupported. Never throws, never mutates, no IO. Split files are recombined in memory only.
-  Top-level `version` other than 1 is Incompatible (D3). `Unsupported` follows D-041 (amending D-040's D2): a present `fileType`
+  Top-level `version` other than 1 is Incompatible (D3). A legacy file's `sections.base.version` must be an integer 1-4 (the pinned loader's registered base versions): missing or non-integer is Damaged, any other integer is Incompatible. `Unsupported` follows D-041 (amending D-040's D2): a present `fileType`
   that is nonzero or not an integer; or `fileType` absent beside a `randomizer` section (conservative). An explicit integer
   `fileType` 0 is authoritative for vanilla: a `randomizer` or `speedrun` section beside it does not make the file Unsupported and is
   preserved. Legacy Randomizer and speedrun saves stay Legacy.
 - `SlotMeta.h/.cpp`: `ExtractSlotMeta` / `ExtractSlotMetaFromContainer`, the 23-key `META_KEYS` read set (vanilla only), mirroring
-  `splitlib.meta_from_blocks`; unreadable input returns `nullopt` with the same reason string the manifest's `expectedMeta.invalid` uses.
+  `splitlib.meta_from_blocks` except `isMasterQuest`, which follows the pinned C++ `value("isMasterQuest", false)` (absent -> false, boolean as is, anything else unreadable; no truthiness); unreadable input returns `nullopt` with the same reason string the manifest's `expectedMeta.invalid` uses.
 - `StagedLoad.h`: header-only `StagedLoad(live, snapshotFn, restoreFn, steps)`; snapshot before step 0, restore on the first
   throwing step, no exception escapes. State outside the snapshot is not restored (documented limit).
 - Tests: `tests/SlotClassifierTest.cpp` (`ootsplit_slot_test <golden-dir>`).

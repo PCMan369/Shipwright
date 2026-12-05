@@ -17,7 +17,7 @@ extern const char* const kMetaKeys[23];
 
 // (base.data, sohStats.data, fileType) -> metadata object with exactly the 23 keys. fileType: null/absent -> 0; any
 // other value (including non-integers) yields nullopt. Also nullopt when the pinned scan would throw (a required key
-// missing, base.data/inventory not an object, playerName/inventory.items shorter than 8/24). `error` (optional) gets
+// missing, a present isMasterQuest that is not a boolean, base.data/inventory not an object, playerName/inventory.items shorter than 8/24). `error` (optional) gets
 // the reason. statsData that is not an object is treated as {} exactly as the pinned scan does.
 std::optional<json> ExtractSlotMeta(const json& baseData, const json& statsData, const json& fileType, std::string* error = nullptr);
 

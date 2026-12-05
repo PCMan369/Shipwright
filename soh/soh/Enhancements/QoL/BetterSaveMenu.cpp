@@ -120,19 +120,26 @@ void HandleSaveMenu(bool* should, PlayState* play) {
                         break;
                     case 1:
                         // Reset (Dungeon) / Return to Spawn (Overworld)
+                        Play_SaveSceneFlags(play);
+                        if (Sram_OpenSave() != SAVE_LOAD_OK) {
+                            // Refused or failed: gSaveContext is already restored and the SaveManager showed its error popup.
+                            // Stay on this prompt (Continue remains available); no success sound, no reset flow.
+                            break;
+                        }
                         Audio_PlaySfxGeneral(NA_SE_SY_PIECE_OF_HEART, &gSfxDefaultPos, 4, &gSfxDefaultFreqAndVolScale,
                                              &gSfxDefaultFreqAndVolScale, &gSfxDefaultReverb);
-                        Play_SaveSceneFlags(play);
-                        Sram_OpenSave();
                         pauseCtx->promptChoice = 0;
                         pauseCtx->unk_1EC = 7;
                         break;
                     case 2:
                         // Reset to Spawn (Dungeon)
+                        Play_SaveSceneFlags(play);
+                        if (Sram_OpenSave() != SAVE_LOAD_OK) {
+                            // Refused or failed: do not set resetToSpawn or advance; stay on this prompt (see case 1).
+                            break;
+                        }
                         Audio_PlaySfxGeneral(NA_SE_SY_PIECE_OF_HEART, &gSfxDefaultPos, 4, &gSfxDefaultFreqAndVolScale,
                                              &gSfxDefaultFreqAndVolScale, &gSfxDefaultReverb);
-                        Play_SaveSceneFlags(play);
-                        Sram_OpenSave();
                         gSaveContext.ship.resetToSpawn = 1;
                         pauseCtx->promptChoice = 0;
                         pauseCtx->unk_1EC = 7;

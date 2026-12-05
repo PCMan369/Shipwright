@@ -2711,6 +2711,11 @@ void FileChoose_LoadGame(GameState* thisx) {
 
     Audio_PlaySfxGeneral(NA_SE_SY_FSEL_DECIDE_L, &gSfxDefaultPos, 4, &gSfxDefaultFreqAndVolScale,
                          &gSfxDefaultFreqAndVolScale, &gSfxDefaultReverb);
+    // Remembered so a refused/failed load can leave these two fields as it found them.
+    s32 prevFileNum = gSaveContext.fileNum;
+    s32 prevGameMode = gSaveContext.gameMode;
+    SaveLoadStatus loadStatus = SAVE_LOAD_OK;
+
     gSaveContext.fileNum = this->buttonIndex;
     gSaveContext.gameMode = GAMEMODE_NORMAL;
     Randomizer_WaitForGeneration();
@@ -2721,16 +2726,35 @@ void FileChoose_LoadGame(GameState* thisx) {
         if (this->buttonIndex == 0xFF) {
             Sram_InitDebugSave();
         } else {
-            Sram_OpenSave();
+            loadStatus = Sram_OpenSave();
         }
-        SET_NEXT_GAMESTATE(&this->state, Select_Init, SelectContext);
+        if (loadStatus == SAVE_LOAD_OK) {
+            SET_NEXT_GAMESTATE(&this->state, Select_Init, SelectContext);
+        }
     } else {
         if (this->buttonIndex == 0xFE) {
             Sram_InitBossRushSave();
         } else {
-            Sram_OpenSave();
+            loadStatus = Sram_OpenSave();
         }
-        SET_NEXT_GAMESTATE(&this->state, Play_Init, PlayState);
+        if (loadStatus == SAVE_LOAD_OK) {
+            SET_NEXT_GAMESTATE(&this->state, Play_Init, PlayState);
+        }
+    }
+
+    if (loadStatus != SAVE_LOAD_OK) {
+        // The save was refused or failed to load (the SaveManager already restored gSaveContext and showed its error popup).
+        // Do not start the game and do not run the post-load setup below. Go back to the file-select main menu through the same
+        // states as answering "No" on the confirm prompt: undo the black fade, bring the file info back down, return the file to
+        // its slot. Leaving SM_LOAD_GAME also means the failed load is not attempted again on the next frame.
+        gSaveContext.fileNum = prevFileNum;
+        gSaveContext.gameMode = prevGameMode;
+        sScreenFillAlpha = 0;
+        this->actionTimer = 8;
+        this->selectMode = SM_FADE_OUT_FILE_INFO;
+        // Confirming the file faded the file-select music out (func_800F6964); start it again.
+        Audio_PlaySequenceWithSeqPlayerIO(SEQ_PLAYER_BGM_MAIN, NA_BGM_FILE_SELECT, 0, 7, 1);
+        return;
     }
 
     this->state.running = false;

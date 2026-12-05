@@ -3,6 +3,10 @@
 #include <filesystem>
 #include <array>
 #include <optional>
+#include <stdexcept>
+#include <vector>
+#include <memory>
+#include <functional>
 #include <mutex>
 #ifdef _WIN32
 #include <io.h>
@@ -27,6 +31,7 @@
 // Pure slot classification / metadata (TASK-004). Relative path: the sources are added to the game build in Step 7.
 #include "../../save_codec/SlotClassifier.h"
 #include "../../save_codec/SlotMeta.h"
+#include "../../save_codec/StagedLoad.h"
 
 extern "C" {
 #include "z64.h"
@@ -1511,23 +1516,33 @@ void SaveManager::SaveGlobal() {
     WriteFileSafely(sGlobalPath, globalBlock.dump(1));
 }
 
-void SaveManager::LoadFile(int fileNum) {
+SaveLoadStatus SaveManager::LoadFile(int fileNum, const LoadPlan& plan) {
     std::lock_guard<std::mutex> guard(saveMtx);
     SPDLOG_INFO("Load File - fileNum: {}", fileNum);
     std::filesystem::path fileName = GetFileName(fileNum);
-    assert(std::filesystem::exists(fileName));
-    InitFile(false);
 
-    std::ifstream input(fileName);
+    // Validation refusals (and a vanished file) return before ANY load-side effect: gSaveContext, the rando context and the file
+    // on disk are untouched, nothing is renamed or quarantined.
+    if (!plan.fileExists) {
+        SPDLOG_ERROR("Load File - {} does not exist", fileName.string());
+        return SAVE_LOAD_DAMAGED;
+    }
+    if (plan.status != SAVE_LOAD_OK) {
+        SPDLOG_ERROR("Load File - {} refused ({}): {}", fileName.string(), plan.classification, plan.detail);
+        fileMetaInfo[fileNum].slotStatus = plan.status;
+        fileMetaInfo[fileNum].valid = false;
+        return plan.status;
+    }
 
-    try {
-        saveBlock = nlohmann::json::object();
-        input >> saveBlock;
-        input.close();
-        if (!saveBlock.contains("version")) {
-            SPDLOG_ERROR("Save at {} contains no version", fileName.string());
-            assert(false);
-        }
+    // The validated plan is applied as is (for a split file, its in-memory recombined legacy form): the file is not re-read, so
+    // what is loaded is exactly what was validated.
+    const nlohmann::json& source = plan.LegacyForm();
+
+    using Step = std::function<void(SaveContext&)>;
+    std::vector<Step> steps;
+    steps.emplace_back([this](SaveContext&) { InitFile(false); });
+    steps.emplace_back([this, &source, &fileName, fileNum](SaveContext&) {
+        saveBlock = source;
         int fileType = saveBlock.value("fileType", (int)FILE_TYPE_SAVE_VANILLA);
         if (fileType == FILE_TYPE_SAVE_RANDO) {
             gSaveContext.ship.quest.id = QUEST_RANDOMIZER;
@@ -1535,63 +1550,78 @@ void SaveManager::LoadFile(int fileNum) {
             // The base section changes this to QUEST_SPEEDRUN_MASTER for master quest files.
             gSaveContext.ship.quest.id = QUEST_SPEEDRUN;
         }
-        switch (saveBlock["version"].get<int>()) {
-            case 1:
-                for (auto& block : saveBlock["sections"].items()) {
-                    std::string sectionName = block.key();
-                    int sectionVersion = block.value()["version"];
-                    if (sectionName == "randomizer" && sectionVersion != 1) {
-                        sectionVersion = 1;
-                    }
-                    if (!sectionLoadHandlers.contains(sectionName)) {
-                        // Unloadable sections aren't necessarily errors, they are probably mods that were unloaded
-                        // TODO report in a more noticeable manner
-                        SPDLOG_WARN("Save {} contains unloadable section {}", GetFileName(fileNum).string(),
-                                    sectionName);
-                        continue;
-                    }
-                    SectionLoadHandler& handler = sectionLoadHandlers[sectionName];
-                    if (!handler.contains(sectionVersion)) {
-                        // A section that has a loader without a handler for the specific version means that the user
-                        // has a mod at an earlier version than the save has. In this case, the user probably wants to
-                        // load the save. Report the error so that the user can rectify the error.
-                        // TODO report in a more noticeable manner
-                        SPDLOG_ERROR("Save {} contains section {} with an unloadable version {}",
-                                     GetFileName(fileNum).string(), sectionName, sectionVersion);
-                        assert(false);
-                        continue;
-                    }
-                    currentJsonContext = &block.value()["data"];
-                    if (currentJsonContext->empty()) {
-                        continue;
-                    }
-                    handler[sectionVersion]();
-                }
-                break;
-            default:
-                SPDLOG_ERROR("Unrecognized save version {} in {}", saveBlock["version"].get<int>(),
-                             GetFileName(fileNum).string());
-                assert(false);
-                break;
+        // ClassifySlot has already refused every other top-level version; this is a defensive check only.
+        if (saveBlock["version"].get<int>() != 1) {
+            throw std::runtime_error("unrecognized save version after validation");
         }
-        InitMeta(fileNum);
-        GameInteractor::Instance->ExecuteHooks<GameInteractor::OnLoadFile>(fileNum);
-    } catch ([[maybe_unused]] const std::exception& e) {
-        input.close();
-        std::string newFileName =
-            Ship::Context::GetPathRelativeToAppDirectory("Save") +
-            ("/file" + std::to_string(fileNum + 1) + "-" + std::to_string(GetUnixTimestamp()) + ".bak");
-#if defined(__SWITCH__) || defined(__WIIU__)
-        copy_file(fileName.c_str(), newFileName.c_str());
-        std::filesystem::remove(fileName);
-#else
-        std::filesystem::rename(fileName, newFileName);
-#endif
+        for (auto& block : saveBlock["sections"].items()) {
+            std::string sectionName = block.key();
+            int sectionVersion = block.value()["version"];
+            if (sectionName == "randomizer" && sectionVersion != 1) {
+                sectionVersion = 1;
+            }
+            if (!sectionLoadHandlers.contains(sectionName)) {
+                // Unloadable sections aren't necessarily errors, they are probably mods that were unloaded
+                // TODO report in a more noticeable manner
+                SPDLOG_WARN("Save {} contains unloadable section {}", fileName.string(), sectionName);
+                continue;
+            }
+            SectionLoadHandler& handler = sectionLoadHandlers[sectionName];
+            if (!handler.contains(sectionVersion)) {
+                // A section that has a loader without a handler for the specific version means that the user
+                // has a mod at an earlier version than the save has. In this case, the user probably wants to
+                // load the save. Report the error so that the user can rectify the error.
+                // TODO report in a more noticeable manner
+                SPDLOG_ERROR("Save {} contains section {} with an unloadable version {}", fileName.string(), sectionName,
+                             sectionVersion);
+                assert(false);
+                continue;
+            }
+            currentJsonContext = &block.value()["data"];
+            if (currentJsonContext->empty()) {
+                continue;
+            }
+            handler[sectionVersion]();
+        }
+    });
+
+    // Snapshot gSaveContext BEFORE InitFile (step 0); on any throw restore exactly that state (decision D1). State outside
+    // gSaveContext (the rando context recreated by Save_LoadFile, trackers, other globals) is not covered by the snapshot.
+    auto snapshot = [](SaveContext& live) { return std::make_unique<SaveContext>(live); };
+    auto restore = [](SaveContext& live, const std::unique_ptr<SaveContext>& snap) { live = *snap; };
+    ootsplit::StagedLoadResult result = ootsplit::StagedLoad(gSaveContext, snapshot, restore, steps);
+
+    if (!result.ok) {
+        currentJsonContext = nullptr; // may point into saveBlock
+        saveBlock = nlohmann::json::object();
+        SPDLOG_ERROR("Load File - {} failed at step {}: {}{}", fileName.string(), result.failedStep, result.error,
+                     result.restored ? " (gSaveContext restored)" : "");
+        if (result.restoreFailed) {
+            SPDLOG_CRITICAL("Load File - restoring gSaveContext failed: {}", result.restoreError);
+        }
+        fileMetaInfo[fileNum].valid = false;
+        fileMetaInfo[fileNum].slotStatus = SAVE_LOAD_LOADER_FAILED;
+        // The file is deliberately left on disk exactly as found: no rename, no quarantine (no recovery chain exists yet).
         SohGui::RegisterPopup("Error loading save file", "A problem occurred loading the save in slot " +
-                                                             std::to_string(fileNum + 1) +
-                                                             ".\nSave file corruption is suspected.\n" +
-                                                             "The file has been renamed to prevent further issues.");
+                                                             std::to_string(fileNum + 1) + ".\n" +
+                                                             "The file has been left on disk untouched and was not loaded.");
+        return SAVE_LOAD_LOADER_FAILED;
     }
+
+    // Loading succeeded. InitMeta and the OnLoadFile hooks run only now, outside the staged region: a throwing hook or InitMeta is
+    // logged and can neither undo nor quarantine a save that loaded correctly.
+    try {
+        InitMeta(fileNum);
+    } catch (const std::exception& e) {
+        SPDLOG_ERROR("Load File - InitMeta failed for {}: {}", fileName.string(), e.what());
+    }
+    fileMetaInfo[fileNum].slotStatus = SAVE_LOAD_OK;
+    try {
+        GameInteractor::Instance->ExecuteHooks<GameInteractor::OnLoadFile>(fileNum);
+    } catch (const std::exception& e) {
+        SPDLOG_ERROR("Load File - OnLoadFile hook failed for {}: {}", fileName.string(), e.what());
+    }
+    return SAVE_LOAD_OK;
 }
 
 void SaveManager::ThreadPoolWait() {
@@ -3052,7 +3082,19 @@ extern "C" void Save_SaveGlobal(void) {
     SaveManager::Instance->SaveGlobal();
 }
 
-extern "C" void Save_LoadFile(void) {
+extern "C" SaveLoadStatus Save_LoadFile(void) {
+    const int fileNum = gSaveContext.fileNum;
+    // Validate FIRST, with no side effects. A refusal returns here before the rando context is reset or anything else is touched.
+    SaveManager::LoadPlan plan = SaveManager::Instance->PrepareLoad(fileNum);
+    if (!plan.fileExists) {
+        return SAVE_LOAD_DAMAGED;
+    }
+    if (plan.status != SAVE_LOAD_OK) {
+        SaveManager::Instance->fileMetaInfo[fileNum].slotStatus = plan.status;
+        SaveManager::Instance->fileMetaInfo[fileNum].valid = false;
+        SPDLOG_ERROR("Load File - slot {} refused ({}): {}", fileNum, plan.classification, plan.detail);
+        return plan.status;
+    }
     // Handle vanilla context reset
     OTRGlobals::Instance->gRandoContext->GetLogic()->SetContext(nullptr);
     Rando::Settings::GetInstance()->ClearContext();
@@ -3061,7 +3103,7 @@ extern "C" void Save_LoadFile(void) {
     OTRGlobals::Instance->gRandoContext->GetLogic()->SetSaveContext(&gSaveContext);
     Rando::Settings::GetInstance()->AssignContext(OTRGlobals::Instance->gRandoContext);
     OTRGlobals::Instance->gRandoContext->AddExcludedOptions();
-    SaveManager::Instance->LoadFile(gSaveContext.fileNum);
+    return SaveManager::Instance->LoadFile(fileNum, plan);
 }
 
 extern "C" SaveFileMetaInfo* Save_GetSaveMetaInfo(int fileNum) {

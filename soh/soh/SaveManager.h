@@ -4,18 +4,6 @@
 
 #define SECTION_PARENT_NONE -1
 
-// Outcome of reading one save slot from disk (TASK-004 Checkpoint 4, D-040/D-041). Anything other than SAVE_LOAD_OK on an
-// existing file means the file was refused and left untouched on disk. SAVE_LOAD_LOADER_FAILED is reserved for the load path
-// (a section loader threw after validation); the startup scan never produces it.
-typedef enum {
-    SAVE_LOAD_OK = 0,
-    SAVE_LOAD_INCOMPATIBLE,  // unknown top-level save version, or a mask/schema/section version this build cannot read
-    SAVE_LOAD_INCONSISTENT,  // `base` beside `world`/`player`
-    SAVE_LOAD_UNSUPPORTED,   // split form whose fileType is not vanilla (D-041)
-    SAVE_LOAD_DAMAGED,       // unreadable or structurally broken file
-    SAVE_LOAD_LOADER_FAILED, // validation passed but a section loader threw (set by the load path only)
-} SaveLoadStatus;
-
 typedef struct {
     u8 valid;
     u16 deaths;
@@ -103,7 +91,6 @@ class SaveManager {
     void SaveSection(int fileNum, int sectionID, bool threaded);
     int GetSaveSectionID(std::string& name);
     void SaveGlobal();
-    void LoadFile(int fileNum);
     bool SaveFile_Exist(int fileNum);
     void ThreadPoolWait();
 
@@ -187,6 +174,11 @@ class SaveManager {
     };
     // Read, parse and classify slot `fileNum` without touching any game or file state. Safe to call at any time.
     LoadPlan PrepareLoad(int fileNum);
+
+    // Loads slot `fileNum` from the validated `plan` (from PrepareLoad, called BEFORE any load-side change). The plan is applied
+    // as is: the file is not re-read. Returns SAVE_LOAD_OK, the plan's refusal status (nothing touched), or SAVE_LOAD_LOADER_FAILED
+    // (gSaveContext restored to its pre-InitFile state, slot marked invalid). Never renames or quarantines a file.
+    SaveLoadStatus LoadFile(int fileNum, const LoadPlan& plan);
 
   private:
     std::filesystem::path GetFileName(int fileNum);

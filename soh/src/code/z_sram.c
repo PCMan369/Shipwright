@@ -15,7 +15,7 @@
 #define NUM_DUNGEONS 8
 #define NUM_COWS 10
 
-void Save_LoadFile(void);
+SaveLoadStatus Save_LoadFile(void);
 
 void BossRush_InitSave(void);
 
@@ -74,12 +74,16 @@ static s16 sDungeonEntrances[] = {
  *  - Give and equip master sword if player is adult and doesnt have kokiri sword (bug?)
  *  - Revert any trade items that spoil
  */
-void Sram_OpenSave() {
+SaveLoadStatus Sram_OpenSave() {
     u16 i;
     u16 j;
     u8* ptr;
 
-    Save_LoadFile();
+    SaveLoadStatus loadStatus = Save_LoadFile();
+    if (loadStatus != SAVE_LOAD_OK) {
+        // Refused or failed: gSaveContext is already in its pre-load state. Do not post-process it.
+        return loadStatus;
+    }
 
     switch (gSaveContext.savedSceneNum) {
         case SCENE_DEKU_TREE:
@@ -222,6 +226,7 @@ void Sram_OpenSave() {
     }
 
     gSaveContext.magicLevel = 0;
+    return SAVE_LOAD_OK;
 }
 
 void Sram_InitSave(FileChooseContext* fileChooseCtx) {

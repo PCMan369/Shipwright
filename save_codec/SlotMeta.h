@@ -18,11 +18,12 @@ extern const char* const kMetaKeys[23];
 // (base.data, sohStats.data, fileType) -> metadata object with exactly the 23 keys. fileType: null/absent -> 0; any
 // other value (including non-integers) yields nullopt. Also nullopt when the pinned scan would throw (a required key
 // missing, a present isMasterQuest that is not a boolean, base.data/inventory not an object, playerName/inventory.items shorter than 8/24). `error` (optional) gets
-// the reason. statsData that is not an object is treated as {} exactly as the pinned scan does.
+// the reason. statsData must be a JSON object (the pinned scan reads sections["sohStats"]["data"] unconditionally): anything else, including
+// null, is nullopt. Individual missing buildVersion* fields inside a valid stats object default to 0 / "".
 std::optional<json> ExtractSlotMeta(const json& baseData, const json& statsData, const json& fileType, std::string* error = nullptr);
 
 // Convenience over a legacy-form container (a Legacy file, or ClassifySlot(...).legacy of a Split file): reads
-// sections.base.data, sections.sohStats.data (absent -> {}) and the top-level fileType.
+// sections.base.data, sections.sohStats.data (required, must exist) and the top-level fileType.
 std::optional<json> ExtractSlotMetaFromContainer(const json& legacyContainer, std::string* error = nullptr);
 
 }  // namespace ootsplit

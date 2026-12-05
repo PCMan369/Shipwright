@@ -316,9 +316,17 @@ static void Meta() {
     { json b = base; b.erase("isDoubleDefenseAcquired"); b["doubleDefense"] = 1; auto r = ExtractSlotMeta(b, stats, json(nullptr)); CHECK(r && (*r)["isDoubleDefenseAcquired"] == 1); }
     { json b = base; b.erase("isDoubleDefenseAcquired"); b.erase("doubleDefense"); auto r = ExtractSlotMeta(b, stats, json(nullptr)); CHECK(r && (*r)["isDoubleDefenseAcquired"] == 0); }
     { json b = base; b.erase("filenameLanguage"); auto r = ExtractSlotMeta(b, stats, json(nullptr)); CHECK(r && (*r)["filenameLanguage"] == 0); }
-    for (const json& s : {json(nullptr), json(7), json::array(), json::object()}) {
-        auto r = ExtractSlotMeta(base, s, json(nullptr));
+    // an empty (but valid) stats object keeps the per-field defaults
+    {
+        auto r = ExtractSlotMeta(base, json::object(), json(nullptr));
         CHECK(r && (*r)["buildVersion"] == "" && (*r)["buildVersionMajor"] == 0 && (*r)["buildVersionMinor"] == 0 && (*r)["buildVersionPatch"] == 0);
+    }
+    { json s = {{"buildVersionMajor", 3}}; auto r = ExtractSlotMeta(base, s, json(nullptr));
+      CHECK(r && (*r)["buildVersionMajor"] == 3 && (*r)["buildVersionMinor"] == 0 && (*r)["buildVersionPatch"] == 0 && (*r)["buildVersion"] == ""); }
+    // missing or non-object stats data is an unreadable slot (the pinned scan indexes sections["sohStats"]["data"] unconditionally)
+    for (const json& s : {json(nullptr), json(7), json("x"), json(true), json::array(), json::array({1})}) {
+        std::string e;
+        CHECK_MSG(!ExtractSlotMeta(base, s, json(nullptr), &e).has_value() && !e.empty(), "stats " + s.dump());
     }
     { json s = {{"buildVersionMajor", 8}, {"buildVersionMinor", 1}, {"buildVersionPatch", 2}, {"buildVersion", "x"}};
       auto r = ExtractSlotMeta(base, s, json(nullptr)); CHECK(r && (*r)["buildVersionMajor"] == 8 && (*r)["buildVersion"] == "x"); }
@@ -343,8 +351,20 @@ static void Meta() {
         json c = p.legacy; c["sections"]["base"]["data"]["isMasterQuest"] = bad;
         CHECK_MSG(!ExtractSlotMetaFromContainer(c).has_value(), "container malformed isMasterQuest " + bad.dump());
     }
-    // container wrapper: absent sohStats ok; absent base/data is an error; a non-object container is an error
-    { json c = p.legacy; c["sections"].erase("sohStats"); CHECK(ExtractSlotMetaFromContainer(c).has_value()); }
+    // container wrapper: sohStats and its data are required; absent base/data is an error; a non-object container is an error
+    { json c = p.legacy; CHECK(ExtractSlotMetaFromContainer(c).has_value()); }
+    { json c = p.legacy; c["sections"].erase("sohStats"); std::string e; CHECK_MSG(!ExtractSlotMetaFromContainer(c, &e).has_value() && !e.empty(), "missing sohStats: " + e); }
+    { json c = p.legacy; c["sections"]["sohStats"].erase("data"); std::string e; CHECK_MSG(!ExtractSlotMetaFromContainer(c, &e).has_value() && !e.empty(), "missing sohStats.data: " + e); }
+    for (const json& s : {json(nullptr), json(7), json("x"), json(false), json::array(), json::array({1})}) {
+        json c = p.legacy; c["sections"]["sohStats"]["data"] = s;
+        std::string e; CHECK_MSG(!ExtractSlotMetaFromContainer(c, &e).has_value() && !e.empty(), "sohStats.data " + s.dump());
+    }
+    for (const json& s : {json(nullptr), json(3), json("x"), json::array()}) {  // sohStats itself not an object
+        json c = p.legacy; c["sections"]["sohStats"] = s;
+        CHECK_MSG(!ExtractSlotMetaFromContainer(c).has_value(), "sohStats " + s.dump());
+    }
+    { json c = p.legacy; c["sections"]["sohStats"]["data"] = json::object(); auto r = ExtractSlotMetaFromContainer(c);
+      CHECK(r && (*r)["buildVersionMajor"] == 0 && (*r)["buildVersion"] == ""); }
     { json c = p.legacy; c["sections"].erase("base"); std::string e; CHECK(!ExtractSlotMetaFromContainer(c, &e).has_value() && !e.empty()); }
     { json c = p.legacy; c["fileType"] = 4; CHECK(!ExtractSlotMetaFromContainer(c).has_value()); }
     for (const json& c : {json(nullptr), json(1), json::array()}) CHECK(!ExtractSlotMetaFromContainer(c).has_value());

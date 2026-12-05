@@ -64,7 +64,10 @@ std::optional<json> ExtractSlotMeta(const json& b, const json& statsData, const 
         m["requiresMasterQuest"] = mq;
         m["quest"] = mq ? 1 : 0;  // QUEST_MASTER : QUEST_NORMAL
         m["fileType"] = 0;
-        json st = statsData.is_object() ? statsData : json::object();
+        // The pinned scan reads sections["sohStats"]["data"] unconditionally and calls .value() on it, so missing or non-object
+        // stats data makes it reject the slot. Individual missing build-version fields inside a valid stats object keep their defaults.
+        if (!statsData.is_object()) throw MetaFail{"sohStats.data is missing or not an object"};
+        const json& st = statsData;
         for (const char* k : {"buildVersionMajor", "buildVersionMinor", "buildVersionPatch"}) m[k] = Get(st, k, json(0));
         m["buildVersion"] = Get(st, "buildVersion", json(""));
         return m;
@@ -83,8 +86,14 @@ std::optional<json> ExtractSlotMetaFromContainer(const json& c, std::string* err
         const json& secs = Req(c, "sections", "container");
         const json& base = Req(secs, "base", "sections");
         const json& data = Req(base, "data", "sections.base");
-        json stats = json::object();
-        if (secs.contains("sohStats") && secs["sohStats"].is_object() && secs["sohStats"].contains("data")) stats = secs["sohStats"]["data"];
+        // Missing sohStats / data is passed on as null so ExtractSlotMeta reports base-section problems first, in the pinned scan's
+        // order (base is read before stats), and then rejects the non-object stats data.
+        json stats = nullptr;
+        auto sit = secs.find("sohStats");
+        if (sit != secs.end() && sit->is_object()) {
+            auto dit = sit->find("data");
+            if (dit != sit->end()) stats = *dit;
+        }
         return ExtractSlotMeta(data, stats, Get(c, "fileType", json(nullptr)), error);
     } catch (const MetaFail& f) {
         if (error) *error = f.what;

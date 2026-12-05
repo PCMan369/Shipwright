@@ -463,7 +463,14 @@ void FileChoose_UpdateMainMenu(GameState* thisx) {
 
     if (CHECK_BTN_ALL(input->press.button, BTN_START) || CHECK_BTN_ALL(input->press.button, BTN_A)) {
         if (this->buttonIndex <= FS_BTN_MAIN_FILE_3) {
-            if (!Save_GetSaveMetaInfo(this->buttonIndex)->valid) {
+            if (!Save_GetSaveMetaInfo(this->buttonIndex)->valid &&
+                Save_GetSaveMetaInfo(this->buttonIndex)->slotStatus != SAVE_LOAD_OK) {
+                // A file exists on disk but cannot be loaded (refused or damaged): this is not an empty slot, so never start
+                // new-game creation over it and leave its metadata (player name) untouched. A truly absent file has
+                // slotStatus == SAVE_LOAD_OK and takes the normal empty-slot path below.
+                Audio_PlaySfxGeneral(NA_SE_SY_FSEL_ERROR, &gSfxDefaultPos, 4, &gSfxDefaultFreqAndVolScale,
+                                     &gSfxDefaultFreqAndVolScale, &gSfxDefaultReverb);
+            } else if (!Save_GetSaveMetaInfo(this->buttonIndex)->valid) {
                 Audio_PlaySfxGeneral(NA_SE_SY_FSEL_DECIDE_L, &gSfxDefaultPos, 4, &gSfxDefaultFreqAndVolScale,
                                      &gSfxDefaultFreqAndVolScale, &gSfxDefaultReverb);
                 this->prevConfigMode = this->configMode;

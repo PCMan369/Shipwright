@@ -198,7 +198,10 @@ void FileChoose_SelectCopyDest(GameState* thisx) {
         Audio_PlaySfxGeneral(NA_SE_SY_FSEL_CLOSE, &gSfxDefaultPos, 4, &gSfxDefaultFreqAndVolScale,
                              &gSfxDefaultFreqAndVolScale, &gSfxDefaultReverb);
     } else if (CHECK_BTN_ANY(input->press.button, BTN_A | BTN_START)) {
-        if (!Save_GetSaveMetaInfo(this->buttonIndex)->valid) {
+        // Only a truly empty slot may be a copy destination: no valid save and no unloadable file on disk
+        // (a non-OK slotStatus means a file exists but cannot be loaded; absent files have slotStatus == SAVE_LOAD_OK).
+        if (!Save_GetSaveMetaInfo(this->buttonIndex)->valid &&
+            Save_GetSaveMetaInfo(this->buttonIndex)->slotStatus == SAVE_LOAD_OK) {
             this->copyDestFileIndex = this->buttonIndex;
             this->nextTitleLabel = FS_TITLE_COPY_CONFIRM;
             this->actionTimer = 8;

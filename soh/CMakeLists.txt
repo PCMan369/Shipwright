@@ -225,10 +225,19 @@ source_group("src\\overlays\\gamestates" REGULAR_EXPRESSION  "src/overlays/games
 source_group("src\\overlays\\misc" REGULAR_EXPRESSION  "src/overlays/misc/*")
 # }}}
 
+# Save codec (TASK-004): pure, game-independent split-save classification/recombination. Only the three production sources are
+# compiled into the game; save_codec/CMakeLists.txt and its tests are for standalone host builds and are deliberately not used here.
+set(save_codec__
+    ${CMAKE_CURRENT_SOURCE_DIR}/../save_codec/OwnershipCodec.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../save_codec/SlotClassifier.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../save_codec/SlotMeta.cpp
+)
+
 set(ALL_FILES
     ${Header_Files}
     ${Header_Files__include}
     ${soh__}
+    ${save_codec__}
     ${soh__Extractor}
     ${src__}
 )
@@ -369,6 +378,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include/
     ${CMAKE_CURRENT_SOURCE_DIR}/src/
     ${CMAKE_CURRENT_SOURCE_DIR}/assets/
+    ${CMAKE_CURRENT_SOURCE_DIR}/../save_codec
     .
 )
 

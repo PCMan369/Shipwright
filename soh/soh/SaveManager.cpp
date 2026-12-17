@@ -730,12 +730,13 @@ static bool FillVanillaMetaFromExtracted(SaveFileMetaInfo& info, const nlohmann:
     }
 }
 
-// Reads and classifies a slot file. No side effects beyond logging: nothing is written, renamed or loaded into game state.
+// Reads and classifies a slot file. It updates per-slot write-safety/status markers under saveMtx, but does not modify
+// on-disk bytes or load anything into game state.
 SaveManager::LoadPlan SaveManager::PrepareLoad(int fileNum) {
     LoadPlan plan;
     std::filesystem::path fileName = GetFileName(fileNum);
-    // saveMtx is held for the whole function: reading/parsing the file, classifying it and updating the splitFormat marker are one
-    // atomic step with respect to SaveFileThreaded, so a writer can never see a file whose marker has not caught up with it.
+    // saveMtx is held for the whole function: reading/parsing the file, classifying it and updating split-format/refusal markers are
+    // one atomic step with respect to SaveFileThreaded, so a writer cannot act on a file before its classification is published.
     // Callers must not hold saveMtx (it is not recursive); ClassifySlot is pure and takes no locks.
     std::lock_guard<std::mutex> guard(saveMtx);
     plan.fileExists = std::filesystem::exists(fileName);

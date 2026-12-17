@@ -1521,6 +1521,55 @@ bool RemoveSaveSidecars(const std::filesystem::path& mainPath) {
     return allRemoved;
 }
 
+// Atomic byte read-back is necessary but the game-level commit is not COMMITTED until the file
+// also reparses, classifies as the expected container type, and retains the expected split identity.
+ootsplit::CommitResult WriteVerifiedSaveFileAtomically(const std::filesystem::path& path, const std::string& contents,
+                                                       bool expectedSplitFormat) {
+    const ootsplit::CommitResult writeResult = ootsplit::WriteFileAtomically(path, contents);
+    if (writeResult.outcome != ootsplit::CommitOutcome::COMMITTED) return writeResult;
+
+    auto indeterminate = [](const std::string& detail) {
+        return ootsplit::CommitResult{ootsplit::CommitOutcome::INDETERMINATE,
+                                      "replacement occurred; post-write save verification failed: " + detail};
+    };
+
+    try {
+        std::ifstream input(path, std::ios::binary);
+        if (!input) return indeterminate("could not reopen the replaced save");
+        const std::string readBackBytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        if (input.bad()) return indeterminate("could not read the replaced save");
+
+        const nlohmann::json expected = nlohmann::json::parse(contents);
+        const nlohmann::json readBack = nlohmann::json::parse(readBackBytes);
+        if (ootsplit::CanonicalBytes(expected) != ootsplit::CanonicalBytes(readBack)) {
+            return indeterminate("reparsed JSON does not match the requested snapshot");
+        }
+
+        const ootsplit::SlotClassification expectedClass = ootsplit::ClassifySlot(expected);
+        const ootsplit::SlotClassification readBackClass = ootsplit::ClassifySlot(readBack);
+        const ootsplit::SlotClass requiredClass =
+            expectedSplitFormat ? ootsplit::SlotClass::Split : ootsplit::SlotClass::Legacy;
+        if (expectedClass.cls != requiredClass || readBackClass.cls != requiredClass) {
+            return indeterminate("replaced save did not classify as the expected " +
+                                 std::string(expectedSplitFormat ? "split" : "legacy") + " container");
+        }
+
+        if (expectedSplitFormat) {
+            const auto& expectedCampaignId = expected.at("sections").at("world").at("data").at("campaign").at("id");
+            const auto& readBackCampaignId = readBack.at("sections").at("world").at("data").at("campaign").at("id");
+            const auto& expectedPlayerId = expected.at("sections").at("player").at("data").at("playerId");
+            const auto& readBackPlayerId = readBack.at("sections").at("player").at("data").at("playerId");
+            if (expectedCampaignId != readBackCampaignId || expectedPlayerId != readBackPlayerId) {
+                return indeterminate("replaced save campaign.id or playerId does not match the requested identity");
+            }
+        }
+    } catch (const std::exception& e) {
+        return indeterminate(e.what());
+    }
+
+    return writeResult;
+}
+
 }  // namespace
 
 void SaveManager::EnsureSaveBlockForSlot(int fileNum) {
@@ -1775,10 +1824,10 @@ void SaveManager::SaveFileThreaded(const SaveRequest& request) {
             // split migration (including the first save of a new slot) leaves a valid main save.
             // Only after that commit succeeds do we atomically replace it with the split candidate.
             const ootsplit::CommitResult legacyResult =
-                ootsplit::WriteFileAtomically(mainPath, request.legacySerialized);
+                WriteVerifiedSaveFileAtomically(mainPath, request.legacySerialized, false);
             if (legacyResult.outcome == ootsplit::CommitOutcome::COMMITTED) {
                 const ootsplit::CommitResult splitResult =
-                    ootsplit::WriteFileAtomically(mainPath, request.serialized);
+                    WriteVerifiedSaveFileAtomically(mainPath, request.serialized, true);
                 if (splitResult.outcome == ootsplit::CommitOutcome::NOT_COMMITTED) {
                     // The latest legacy snapshot is already committed and remains usable.
                     result = {ootsplit::CommitOutcome::COMMITTED,
@@ -1792,7 +1841,7 @@ void SaveManager::SaveFileThreaded(const SaveRequest& request) {
                 result = legacyResult;
             }
         } else {
-            result = ootsplit::WriteFileAtomically(mainPath, request.serialized);
+            result = WriteVerifiedSaveFileAtomically(mainPath, request.serialized, false);
         }
         if (result.outcome == ootsplit::CommitOutcome::NOT_COMMITTED && request.migrationBackupCreated) {
             // A newly created slot never got a main save; remove only the backup created by this request.
@@ -2082,9 +2131,9 @@ ootsplit::CommitResult SaveManager::CommitSnapshotSync(int fileNum, int sectionI
             const std::filesystem::path mainPath = GetFileName(fileNum);
             if (migrationCandidate) {
                 const ootsplit::CommitResult legacyResult =
-                    ootsplit::WriteFileAtomically(mainPath, legacySerialized);
+                    WriteVerifiedSaveFileAtomically(mainPath, legacySerialized, false);
                 if (legacyResult.outcome == ootsplit::CommitOutcome::COMMITTED) {
-                    const ootsplit::CommitResult splitResult = ootsplit::WriteFileAtomically(mainPath, serialized);
+                    const ootsplit::CommitResult splitResult = WriteVerifiedSaveFileAtomically(mainPath, serialized, true);
                     if (splitResult.outcome == ootsplit::CommitOutcome::NOT_COMMITTED) {
                         // Keep the current save in its valid legacy representation if conversion fails.
                         result = {ootsplit::CommitOutcome::COMMITTED,
@@ -2098,7 +2147,7 @@ ootsplit::CommitResult SaveManager::CommitSnapshotSync(int fileNum, int sectionI
                     result = legacyResult;
                 }
             } else {
-                result = ootsplit::WriteFileAtomically(mainPath, serialized);
+                result = WriteVerifiedSaveFileAtomically(mainPath, serialized, false);
             }
             if (result.outcome == ootsplit::CommitOutcome::NOT_COMMITTED && migrationBackupCreated) {
                 std::error_code existsError;
@@ -3202,7 +3251,13 @@ void SaveManager::CopyZeldaFile(int from, int to) {
         std::lock_guard<std::mutex> guard(saveMtx);
         const std::filesystem::path sourcePath = GetFileName(from);
         const std::filesystem::path destinationPath = GetFileName(to);
-        if (!std::filesystem::exists(sourcePath)) {
+        std::error_code sourceExistsError;
+        const bool sourceExists = std::filesystem::exists(sourcePath, sourceExistsError);
+        if (sourceExistsError) {
+            SPDLOG_ERROR("CopyZeldaFile: could not inspect source slot {}: {}", from, sourceExistsError.message());
+            return;
+        }
+        if (!sourceExists) {
             SPDLOG_ERROR("CopyZeldaFile: source slot {} does not exist", from);
             return;
         }
@@ -3271,7 +3326,7 @@ void SaveManager::CopyZeldaFile(int from, int to) {
                 }
                 const std::string candidateBytes = candidate.dump(1);
                 const ootsplit::CommitResult writeResult =
-                    ootsplit::WriteFileAtomically(destinationPath, candidateBytes);
+                    WriteVerifiedSaveFileAtomically(destinationPath, candidateBytes, true);
                 if (writeResult.outcome == ootsplit::CommitOutcome::NOT_COMMITTED) {
                     throw std::runtime_error("destination replacement did not occur: " + writeResult.detail);
                 }
@@ -3340,9 +3395,14 @@ void SaveManager::DeleteZeldaFile(int fileNum) {
         } else {
             SPDLOG_ERROR("DeleteZeldaFile: one or more sidecars could not be removed for {}", mainPath.string());
         }
-        deletedOrAbsent = sidecarsRemoved && !removeError && !std::filesystem::exists(mainPath);
+        std::error_code existsError;
+        const bool mainExists = std::filesystem::exists(mainPath, existsError);
+        deletedOrAbsent = sidecarsRemoved && !removeError && !existsError && !mainExists;
         if (removeError) {
             SPDLOG_ERROR("DeleteZeldaFile: could not remove {}: {}", mainPath.string(), removeError.message());
+        }
+        if (existsError) {
+            SPDLOG_ERROR("DeleteZeldaFile: could not verify removal of {}: {}", mainPath.string(), existsError.message());
         }
 
         if (deletedOrAbsent) {

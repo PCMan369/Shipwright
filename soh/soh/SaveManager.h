@@ -2,6 +2,7 @@
 
 #include "z64save.h"
 
+
 #define SECTION_PARENT_NONE -1
 
 typedef struct {
@@ -55,8 +56,15 @@ typedef enum {
 
 #ifdef __cplusplus
 
+#include "../../save_codec/AtomicSaveFile.h"
+#include "../../save_codec/SaveWriteGate.h"
+
+#include <array>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <utility>
 #include <functional>
 #include <vector>
 #include <filesystem>
@@ -99,6 +107,7 @@ class SaveManager {
     void SaveGlobal();
     bool SaveFile_Exist(int fileNum);
     void ThreadPoolWait();
+    ootsplit::CommitResult CommitSnapshotSync(int fileNum, int sectionID = SECTION_ID_BASE);
 
     // Adds a function that is called when we are intializing a save, including when we are loading a save.
     void AddInitFunction(InitFunc func);
@@ -189,11 +198,37 @@ class SaveManager {
   private:
     std::filesystem::path GetFileName(int fileNum);
     nlohmann::json saveBlock;
+    int saveBlockFileNum = -1;
+
+    struct SaveMetadataInput {
+        SaveFileMetaInfo metadata{};
+    };
+
+    struct SaveRequest {
+        int fileNum = -1;
+        int sectionID = SECTION_ID_BASE;
+        int fileType = 0;
+        std::shared_ptr<const SaveContext> saveContext;
+        SaveMetadataInput metadata;
+        ootsplit::SaveWriteGate::Token token;
+        bool splitFormat = false; // true only for the explicit developer-only legacy migration path in C5
+        bool migrationBackupCreated = false;
+        std::string legacySerialized; // fallback image committed before the split replacement is attempted
+        std::string serialized;
+    };
 
     void ConvertFromUnversioned();
     void CreateDefaultGlobal();
 
-    void SaveFileThreaded(int fileNum, const SaveContext& saveContext, int sectionID);
+    void SaveFileThreaded(const SaveRequest& request);
+    void EnsureSaveBlockForSlot(int fileNum);
+    void BuildSaveBlock(int fileNum, int sectionID, const SaveContext& saveContext, int fileType);
+    SaveMetadataInput CaptureSaveMetadata(const SaveContext& saveContext, const nlohmann::json& serializedBlock);
+    bool TryPrepareLegacyMigration(int fileNum, const SaveContext& saveContext, int fileType,
+                                   bool existingFileIsSupportedVanilla, std::string& serialized,
+                                   bool* backupCreated = nullptr);
+    void QueueOnSaveFileHook(int fileNum, int sectionID);
+    void ProcessPendingSaveFileHooks();
 
     void InitMeta(int slotNum);
     void StartupCheckAndInitMeta(int slotNum);
@@ -226,7 +261,10 @@ class SaveManager {
     nlohmann::json* currentJsonContext = nullptr;
     nlohmann::json::iterator currentJsonArrayContext;
     std::shared_ptr<BS::thread_pool> smThreadPool;
+    std::mutex saveHookMutex;
+    std::vector<std::pair<int, int>> pendingSaveHooks;
     std::mutex saveMtx;
+    ootsplit::SaveWriteGate saveWriteGate;
 };
 
 #else
@@ -240,3 +278,4 @@ SaveFileMetaInfo* Save_GetSaveMetaInfo(int fileNum);
 void Save_CopyFile(int from, int to);
 void Save_DeleteFile(int fileNum);
 #endif
+

@@ -187,7 +187,8 @@ class SaveManager {
         nlohmann::json legacy;        // recombined legacy container, split files only
         const nlohmann::json& LegacyForm() const { return isSplit ? legacy : file; }
     };
-    // Read, parse and classify slot `fileNum` without touching any game or file state. Safe to call at any time.
+    // Read, parse and classify slot `fileNum`. Does not change gSaveContext or on-disk bytes; it updates per-slot split-format and
+    // write-refusal metadata under saveMtx. Callers must not already hold saveMtx.
     LoadPlan PrepareLoad(int fileNum);
 
     // Loads slot `fileNum` from the validated `plan` (from PrepareLoad, called BEFORE any load-side change). The plan is applied

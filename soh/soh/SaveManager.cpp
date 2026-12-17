@@ -753,6 +753,10 @@ SaveManager::LoadPlan SaveManager::PrepareLoad(int fileNum) {
             plan.detail = e.what();
             plan.file = nlohmann::json::object();
             plan.status = SAVE_LOAD_DAMAGED;
+            // Publish the refusal while saveMtx is still held. A queued writer must not observe the
+            // previous SAVE_LOAD_OK status and overwrite a file that this scan could not parse.
+            fileMetaInfo[fileNum].valid = false;
+            fileMetaInfo[fileNum].slotStatus = plan.status;
             return plan; // format unidentifiable: the existing splitFormat marker is preserved
         }
     }
@@ -761,6 +765,12 @@ SaveManager::LoadPlan SaveManager::PrepareLoad(int fileNum) {
     plan.status = SaveLoadStatusFromSlotClass(cls.cls);
     plan.splitForm = cls.splitForm;
     plan.detail = cls.reason;
+    if (plan.status != SAVE_LOAD_OK) {
+        // Keep the write refusal atomic with classification. In particular, a damaged legacy-shaped file
+        // must be marked non-OK before a queued worker can acquire saveMtx and consider writing it.
+        fileMetaInfo[fileNum].valid = false;
+        fileMetaInfo[fileNum].slotStatus = plan.status;
+    }
     // Track the physical format of this slot's file. splitForm (not just a loadable split) so a split-shaped file that was
     // refused is still never overwritten by the legacy writer. A classified Legacy file clears the marker; anything that could
     // not be identified (parse failure above, or a refusal that is not split-shaped) leaves the existing marker as it was.
@@ -3806,8 +3816,7 @@ extern "C" SaveLoadStatus Save_LoadFile(void) {
         return SAVE_LOAD_DAMAGED;
     }
     if (plan.status != SAVE_LOAD_OK) {
-        SaveManager::Instance->fileMetaInfo[fileNum].slotStatus = plan.status;
-        SaveManager::Instance->fileMetaInfo[fileNum].valid = false;
+        // PrepareLoad published the non-OK status under saveMtx, before a worker can attempt a write.
         SPDLOG_ERROR("Load File - slot {} refused ({}): {}", fileNum, plan.classification, plan.detail);
         return plan.status;
     }

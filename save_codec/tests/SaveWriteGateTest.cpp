@@ -138,6 +138,20 @@ int main() {
     assert(gate.IsCurrent(registeredToken));
     secondBarrier.Release();
 
+    // The highest committed sequence is the stale-request fence: once a later request commits,
+    // an older token for the same slot must no longer be considered current.
+    {
+        ootsplit::SaveWriteGate sequenceGate;
+        const auto older = sequenceGate.Admit(0, [](const auto&) {});
+        const auto newer = sequenceGate.Admit(0, [](const auto&) {});
+        assert(older.sequence < newer.sequence);
+        assert(sequenceGate.IsCurrent(older));
+        sequenceGate.MarkCommitted(newer);
+        assert(sequenceGate.HighestCommitted(0) == newer.sequence);
+        assert(!sequenceGate.IsCurrent(older));
+        assert(!sequenceGate.IsCurrent(newer));
+    }
+
     return 0;
 }
 

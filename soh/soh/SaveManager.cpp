@@ -1536,6 +1536,34 @@ bool RemoveSaveSidecars(const std::filesystem::path& mainPath) {
 // also reparses, classifies as the expected container type, and retains the expected split identity.
 ootsplit::CommitResult WriteVerifiedSaveFileAtomically(const std::filesystem::path& path, const std::string& contents,
                                                        bool expectedSplitFormat) {
+    const ootsplit::SlotClass requiredClass =
+        expectedSplitFormat ? ootsplit::SlotClass::Split : ootsplit::SlotClass::Legacy;
+    nlohmann::json expected;
+    std::string expectedCampaignId;
+    std::string expectedPlayerId;
+
+    // Validate the complete candidate before replacing the current save. A malformed snapshot must
+    // be NOT_COMMITTED; discovering it only after rename would leave the old save replaced.
+    try {
+        expected = nlohmann::json::parse(contents);
+        const ootsplit::SlotClassification candidateClass = ootsplit::ClassifySlot(expected);
+        if (candidateClass.cls != requiredClass) {
+            return {ootsplit::CommitOutcome::NOT_COMMITTED,
+                    "refusing to replace save with an invalid " +
+                        std::string(expectedSplitFormat ? "split" : "legacy") + " candidate: " +
+                        candidateClass.reason};
+        }
+
+        if (expectedSplitFormat) {
+            expectedCampaignId =
+                expected.at("sections").at("world").at("data").at("campaign").at("id").get<std::string>();
+            expectedPlayerId = expected.at("sections").at("player").at("data").at("playerId").get<std::string>();
+        }
+    } catch (const std::exception& e) {
+        return {ootsplit::CommitOutcome::NOT_COMMITTED, "refusing to replace save with an invalid candidate: " +
+                                                           std::string(e.what())};
+    }
+
     const ootsplit::CommitResult writeResult = ootsplit::WriteFileAtomically(path, contents);
     if (writeResult.outcome != ootsplit::CommitOutcome::COMMITTED) return writeResult;
 
@@ -1550,25 +1578,19 @@ ootsplit::CommitResult WriteVerifiedSaveFileAtomically(const std::filesystem::pa
         const std::string readBackBytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
         if (input.bad()) return indeterminate("could not read the replaced save");
 
-        const nlohmann::json expected = nlohmann::json::parse(contents);
         const nlohmann::json readBack = nlohmann::json::parse(readBackBytes);
         if (ootsplit::CanonicalBytes(expected) != ootsplit::CanonicalBytes(readBack)) {
             return indeterminate("reparsed JSON does not match the requested snapshot");
         }
 
-        const ootsplit::SlotClassification expectedClass = ootsplit::ClassifySlot(expected);
         const ootsplit::SlotClassification readBackClass = ootsplit::ClassifySlot(readBack);
-        const ootsplit::SlotClass requiredClass =
-            expectedSplitFormat ? ootsplit::SlotClass::Split : ootsplit::SlotClass::Legacy;
-        if (expectedClass.cls != requiredClass || readBackClass.cls != requiredClass) {
+        if (readBackClass.cls != requiredClass) {
             return indeterminate("replaced save did not classify as the expected " +
                                  std::string(expectedSplitFormat ? "split" : "legacy") + " container");
         }
 
         if (expectedSplitFormat) {
-            const auto& expectedCampaignId = expected.at("sections").at("world").at("data").at("campaign").at("id");
             const auto& readBackCampaignId = readBack.at("sections").at("world").at("data").at("campaign").at("id");
-            const auto& expectedPlayerId = expected.at("sections").at("player").at("data").at("playerId");
             const auto& readBackPlayerId = readBack.at("sections").at("player").at("data").at("playerId");
             if (expectedCampaignId != readBackCampaignId || expectedPlayerId != readBackPlayerId) {
                 return indeterminate("replaced save campaign.id or playerId does not match the requested identity");

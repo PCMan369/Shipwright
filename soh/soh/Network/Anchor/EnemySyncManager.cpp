@@ -84,6 +84,7 @@ void EnemySyncManager::Reset() {
     mAreaEpoch = 0;
     mAuthorityClientId = 0;
     mSnapshotRequested = false;
+    mSnapshotRequestFrame = 0;
 }
 
 void EnemySyncManager::RefreshArea(PlayState* play) {
@@ -108,6 +109,7 @@ void EnemySyncManager::RefreshArea(PlayState* play) {
     mAreaEpoch = 0;
     mAuthorityClientId = 0;
     mSnapshotRequested = false;
+    mSnapshotRequestFrame = 0;
 }
 
 uint32_t EnemySyncManager::FindAreaAuthority() const {
@@ -224,6 +226,7 @@ void EnemySyncManager::RequestAreaSnapshot() {
     payload["quiet"] = true;
     Anchor::Instance->SendJsonToRemote(payload);
     mSnapshotRequested = true;
+    mSnapshotRequestFrame = gPlayState != nullptr ? gPlayState->gameplayFrames : 0;
 }
 
 void EnemySyncManager::Update(PlayState* play) {
@@ -249,6 +252,7 @@ void EnemySyncManager::Update(PlayState* play) {
         mAreaEpoch = (static_cast<uint64_t>(Anchor::Instance->ownClientId) << 32) | mEpochCounter;
     } else if (previousAuthority != 0 && previousAuthority != mAuthorityClientId) {
         mSnapshotRequested = false;
+        mSnapshotRequestFrame = 0;
     }
 
     RegisterCurrentTektite(play);
@@ -257,7 +261,11 @@ void EnemySyncManager::Update(PlayState* play) {
         if (IsCurrentAuthority()) {
             entry.epoch = mAreaEpoch;
         } else if (entry.epoch == 0) {
-            RequestAreaSnapshot();
+            const uint32_t elapsed = play->gameplayFrames - mSnapshotRequestFrame;
+            if (!mSnapshotRequested || elapsed >= 90) {
+                mSnapshotRequested = false;
+                RequestAreaSnapshot();
+            }
         }
     }
 }
@@ -430,6 +438,10 @@ void EnemySyncManager::SendAreaSnapshot(uint32_t targetClientId) {
         }
         json state = BuildTektiteState(entry);
         if (!state.empty()) {
+            state["epoch"] = mAreaEpoch;
+            state["sequence"] = entry.sequence;
+            state["defeated"] = entry.defeated;
+            state["removed"] = entry.removed;
             records.push_back(state);
             highWater = std::max(highWater, entry.sequence);
         }
@@ -615,9 +627,12 @@ bool EnemySyncManager::BeforeTektiteUpdate(Actor* actor, PlayState* play) {
     }
 
     Entry& entry = entryIt->second;
-    if ((reinterpret_cast<EnTite*>(actor)->collider.base.acFlags & AC_HIT) != 0) {
-        SendDamageRequest(entry, actor);
-        reinterpret_cast<EnTite*>(actor)->collider.base.acFlags &= ~AC_HIT;
+    EnTite* tektite = reinterpret_cast<EnTite*>(actor);
+    if ((tektite->collider.base.acFlags & AC_HIT) != 0) {
+        if (!entry.defeated && !entry.removed && !entry.localDeathStarted && tektite->action >= 6) {
+            SendDamageRequest(entry, actor);
+        }
+        tektite->collider.base.acFlags &= ~AC_HIT;
         actor->colChkInfo.damage = 0;
     }
 

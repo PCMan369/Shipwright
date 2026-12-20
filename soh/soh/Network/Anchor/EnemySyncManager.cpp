@@ -280,7 +280,6 @@ void EnemySyncManager::Update(PlayState* play) {
     if (IsCurrentAuthority()) {
         for (auto& [entityId, entry] : mEntries) {
             entry.epoch = mAreaEpoch;
-            RetryPendingDamageRequests(entry, play->gameplayFrames);
         }
     } else if (!mSnapshotReceived) {
         const uint32_t elapsed = play->gameplayFrames - mSnapshotRequestFrame;
@@ -288,9 +287,10 @@ void EnemySyncManager::Update(PlayState* play) {
             mSnapshotRequested = false;
             RequestAreaSnapshot();
         }
-        for (auto& [entityId, entry] : mEntries) {
-            RetryPendingDamageRequests(entry, play->gameplayFrames);
-        }
+    }
+
+    for (auto& [entityId, entry] : mEntries) {
+        RetryPendingDamageRequests(entry, play->gameplayFrames);
     }
 }
 
@@ -431,6 +431,7 @@ void EnemySyncManager::SendStateUpdate(Entry& entry, const std::string& ackReque
     json state = BuildTektiteState(entry);
     state.erase("ackRequestId");
     state.erase("ackAccepted");
+    state["entityId"] = entry.entityId;
     state["sequence"] = ++entry.sequence;
     state["epoch"] = mAreaEpoch;
     state["defeated"] = entry.defeated;

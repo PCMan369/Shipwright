@@ -6,6 +6,10 @@
 
 If you're having any trouble after reading through this `README`, feel free to ask for help in the Support text channels. Please keep in mind that we do not condone piracy.
 
+## Split-save development status (TASK-004)
+
+> **Platform limitation:** The experimental TASK-004 split-save persistence work on this branch is desktop-only (Windows, Linux, and macOS). Nintendo Switch and Wii U are **not supported** by this work. Those builds retain the legacy platform save-write path and do not receive the desktop fail-closed handling for indeterminate save writes. Do not rely on the split-save migration or desktop save-safety guarantees on Switch or Wii U.
+
 # Quick Start
 
 The Ship does not include any copyrighted assets.  You are required to provide a supported copy of the game.

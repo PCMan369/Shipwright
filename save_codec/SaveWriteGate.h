@@ -67,6 +67,8 @@ class SaveWriteGate {
 
     // The callback is invoked while admission is locked. It must capture the immutable request and
     // register/enqueue it before returning. This is the linearization point against BeginBarrier().
+    // Lock order in SaveManager is gate mutex -> saveMtx during admission. Never call MarkCommitted
+    // while saveMtx is held: MarkCommitted reacquires the gate mutex and would invert that order.
     template <typename RegisterFn> Token Admit(int slot, RegisterFn&& registerRequest) {
         ValidateSlot(slot);
         std::unique_lock<std::mutex> lock(mutex_);

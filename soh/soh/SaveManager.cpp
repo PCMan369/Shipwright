@@ -48,6 +48,8 @@ extern "C" {
 }
 
 extern "C" SaveContext gSaveContext;
+static_assert(SaveManager::MaxFiles == ootsplit::SaveWriteGate::kSlotCount,
+              "SaveManager slot count must match SaveWriteGate::kSlotCount");
 using namespace std::string_literals;
 
 namespace {

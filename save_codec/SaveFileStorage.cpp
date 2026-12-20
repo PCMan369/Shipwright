@@ -7,6 +7,7 @@
 #include <iterator>
 #include <limits>
 #include <system_error>
+#include <utility>
 
 namespace ootsplit {
 namespace {
@@ -56,27 +57,6 @@ bool ValidateLegacyBackup(const json& backup, std::string& error) {
     }
     if (!ValidateVanillaMetadata(backup, error)) {
         error = "existing pre-split backup fails startup metadata validation: " + error;
-        return false;
-    }
-    return true;
-}
-
-bool ValidateSplitCandidate(const json& candidate, std::string& campaignId, std::string& playerId,
-                            std::string& error) {
-    const SlotClassification classification = ClassifySlot(candidate);
-    if (classification.cls != SlotClass::Split) {
-        error = "candidate is not a valid split container: " + classification.reason;
-        return false;
-    }
-    if (!ValidateVanillaMetadata(classification.legacy, error)) {
-        error = "split candidate fails startup metadata validation: " + error;
-        return false;
-    }
-    try {
-        campaignId = candidate.at("sections").at("world").at("data").at("campaign").at("id").get<std::string>();
-        playerId = candidate.at("sections").at("player").at("data").at("playerId").get<std::string>();
-    } catch (const std::exception& e) {
-        error = e.what();
         return false;
     }
     return true;

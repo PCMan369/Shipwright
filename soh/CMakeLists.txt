@@ -225,13 +225,14 @@ source_group("src\\overlays\\gamestates" REGULAR_EXPRESSION  "src/overlays/games
 source_group("src\\overlays\\misc" REGULAR_EXPRESSION  "src/overlays/misc/*")
 # }}}
 
-# Save codec (TASK-004): pure, game-independent split-save classification/recombination plus the C5 atomic save helper.
+# Save codec (TASK-004): pure split-save codec, slot metadata, atomic file operations and host-testable C5 storage helpers.
 # save_codec/CMakeLists.txt and its tests are for standalone host builds and are deliberately not used here.
 set(save_codec__
     ${CMAKE_CURRENT_SOURCE_DIR}/../save_codec/OwnershipCodec.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../save_codec/SlotClassifier.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../save_codec/SlotMeta.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../save_codec/AtomicSaveFile.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../save_codec/SaveFileStorage.cpp
 )
 
 set(ALL_FILES

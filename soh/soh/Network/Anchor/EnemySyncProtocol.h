@@ -12,6 +12,18 @@ inline std::string MakeStaticEntityId(int16_t scene, int8_t room, int16_t actorL
            std::to_string(actorId) + ":" + std::to_string(params);
 }
 
+inline uint32_t SelectInitialAuthority(uint32_t ownClientId, bool hasOtherAreaMember) {
+    return ownClientId != 0 && !hasOtherAreaMember ? ownClientId : 0;
+}
+
+inline uint32_t RetainAreaAuthority(uint32_t currentAuthority, uint32_t candidateAuthority) {
+    return currentAuthority != 0 ? currentAuthority : candidateAuthority;
+}
+
+inline bool ShouldWinInitialAuthorityTie(uint32_t ownClientId, uint32_t requesterClientId) {
+    return ownClientId != 0 && requesterClientId != 0 && ownClientId < requesterClientId;
+}
+
 inline bool MatchesArea(const std::string& expectedTeam, int16_t expectedScene, int8_t expectedRoom,
                         const std::string& actualTeam, int16_t actualScene, int8_t actualRoom, bool online,
                         bool saveLoaded) {

@@ -99,6 +99,8 @@ void EnemySyncManager::Reset() {
     mSnapshotRequested = false;
     mSnapshotReceived = false;
     mSnapshotRequestFrame = 0;
+    mAuthorityElectionStarted = false;
+    mAuthorityElectionStartFrame = 0;
     mResetRequested.store(false, std::memory_order_release);
 }
 
@@ -129,19 +131,18 @@ uint32_t EnemySyncManager::FindAreaAuthority() const {
     }
 
     const uint32_t ownId = Anchor::Instance->ownClientId;
+    bool hasOtherAreaMember = false;
     const std::string teamId = TeamId();
 
-    // The first client already in the area becomes authority. A later entrant
-    // never elects itself over an established encounter based on client ID.
     for (const auto& [clientId, client] : Anchor::Instance->clients) {
-        if (clientId == ownId || !client.online || !client.isSaveLoaded || client.teamId != teamId ||
-            client.sceneNum != mScene || client.curRoomNum != mRoom) {
-            continue;
+        if (clientId != ownId && client.online && client.isSaveLoaded && client.teamId == teamId &&
+            client.sceneNum == mScene && client.curRoomNum == mRoom) {
+            hasOtherAreaMember = true;
+            break;
         }
-        return 0;
     }
 
-    return ownId;
+    return EnemySyncProtocol::SelectInitialAuthority(ownId, hasOtherAreaMember);
 }
 
 bool EnemySyncManager::IsAreaMember(uint32_t clientId) const {
@@ -266,7 +267,17 @@ void EnemySyncManager::Update(PlayState* play) {
     // Authority selection happens once per area session. Existing authorities
     // remain sticky; later entrants wait for a snapshot from that authority.
     if (mAuthorityClientId == 0) {
-        mAuthorityClientId = FindAreaAuthority();
+        const uint32_t candidateAuthority = FindAreaAuthority();
+        if (candidateAuthority == 0) {
+            mAuthorityElectionStarted = false;
+            RequestAreaSnapshot();
+        } else if (!mAuthorityElectionStarted) {
+            mAuthorityElectionStarted = true;
+            mAuthorityElectionStartFrame = play->gameplayFrames;
+        } else if (play->gameplayFrames - mAuthorityElectionStartFrame >= 30) {
+            mAuthorityClientId =
+                EnemySyncProtocol::RetainAreaAuthority(mAuthorityClientId, candidateAuthority);
+        }
     }
 
     if (IsCurrentAuthority() && mAreaEpoch == 0) {
@@ -515,6 +526,7 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
 
     if (mAuthorityClientId == 0) {
         mAuthorityClientId = senderId;
+        mAuthorityElectionStarted = false;
     }
 
     const uint64_t snapshotEpoch = payload.value("epoch", static_cast<uint64_t>(0));
@@ -712,8 +724,9 @@ void EnemySyncManager::HandlePacket(const std::string& type, const json& payload
         // If both players entered simultaneously, use client ID only to break the
         // initial no-authority tie. Once an authority exists, this path never replaces it.
         if (mAuthorityClientId == 0 && Anchor::Instance != nullptr &&
-            Anchor::Instance->ownClientId < senderId) {
+            EnemySyncProtocol::ShouldWinInitialAuthorityTie(Anchor::Instance->ownClientId, senderId)) {
             mAuthorityClientId = Anchor::Instance->ownClientId;
+            mAuthorityElectionStarted = false;
             if (mAreaEpoch == 0) {
                 ++mEpochCounter;
                 mAreaEpoch = (static_cast<uint64_t>(Anchor::Instance->ownClientId) << 32) | mEpochCounter;
@@ -786,9 +799,8 @@ bool EnemySyncManager::BeforeTektiteUpdate(Actor* actor, PlayState* play) {
     Entry& entry = entryIt->second;
     EnTite* tektite = reinterpret_cast<EnTite*>(actor);
 
-    if (entry.epoch == 0 && !mSnapshotReceived) {
-        return true;
-    }
+    // Until an authority snapshot arrives, keep the local enemy playable;
+    // the accepted snapshot will replace its temporary state.
     if (entry.latestState.is_null() || entry.latestState.empty()) {
         return mSnapshotReceived;
     }

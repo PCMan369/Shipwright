@@ -80,6 +80,8 @@ class EnemySyncManager {
     bool mSnapshotRequested = false;
     bool mSnapshotReceived = false;
     uint32_t mSnapshotRequestFrame = 0;
+    bool mAuthorityElectionStarted = false;
+    uint32_t mAuthorityElectionStartFrame = 0;
     std::atomic_bool mResetRequested = false;
 };
 

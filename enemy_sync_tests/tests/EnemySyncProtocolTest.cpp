@@ -24,6 +24,13 @@ int main() {
     assert(!MatchesArea("team-a", 96, 2, "team-a", 96, 2, false, true));
     assert(!MatchesArea("team-a", 96, 2, "team-a", 96, 2, true, false));
 
+    const uint32_t firstAuthority = RetainAreaAuthority(0, SelectInitialAuthority(80, false));
+    assert(firstAuthority == 80);
+    assert(RetainAreaAuthority(firstAuthority, SelectInitialAuthority(12, true)) == 80);
+    assert(ShouldWinInitialAuthorityTie(12, 80));
+    assert(!ShouldWinInitialAuthorityTie(80, 12));
+    assert(SelectInitialAuthority(12, true) == 0);
+
     uint64_t epoch = 0;
     uint64_t sequence = 99;
     assert(ApplySnapshotSequence(1001, 1, epoch, sequence));

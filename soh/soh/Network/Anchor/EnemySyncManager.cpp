@@ -1,4 +1,5 @@
 #include "EnemySyncManager.h"
+#include "EnemySyncProtocol.h"
 
 #include <algorithm>
 #include <limits>
@@ -154,8 +155,8 @@ bool EnemySyncManager::IsAreaMember(uint32_t clientId) const {
     }
 
     const AnchorClient& client = it->second;
-    return client.online && client.isSaveLoaded && client.teamId == TeamId() && client.sceneNum == mScene &&
-           client.curRoomNum == mRoom;
+    return EnemySyncProtocol::MatchesArea(TeamId(), mScene, mRoom, client.teamId, client.sceneNum,
+                                          client.curRoomNum, client.online, client.isSaveLoaded);
 }
 
 bool EnemySyncManager::IsCurrentAuthority() const {
@@ -177,9 +178,8 @@ void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
     while (actor != nullptr) {
         if (IsSupportedTektite(actor, mRoom)) {
             const int16_t index = GetActorListIndex(actor);
-            const std::string candidateId = std::to_string(mScene) + ":" + std::to_string(mRoom) + ":" +
-                                            std::to_string(index) + ":" + std::to_string(actor->id) + ":" +
-                                            std::to_string(actor->params);
+            const std::string candidateId = EnemySyncProtocol::MakeStaticEntityId(
+                mScene, mRoom, index, actor->id, actor->params);
             if (index == expectedActorListIndex &&
                 (mSelectedEntityId.empty() || candidateId == mSelectedEntityId)) {
                 selected = actor;
@@ -194,9 +194,8 @@ void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
         return;
     }
 
-    const std::string entityId = std::to_string(mScene) + ":" + std::to_string(mRoom) + ":" +
-                                 std::to_string(selectedIndex) + ":" + std::to_string(selected->id) + ":" +
-                                 std::to_string(selected->params);
+    const std::string entityId = EnemySyncProtocol::MakeStaticEntityId(
+        mScene, mRoom, selectedIndex, selected->id, selected->params);
     if (mSelectedEntityId.empty()) {
         mSelectedEntityId = entityId;
     }
@@ -414,10 +413,10 @@ void EnemySyncManager::ApplyTektiteState(Entry& entry) {
         copyPose(state["morphTable"], tektite->morphTable);
     }
 
-    if (entry.removed) {
+    if (EnemySyncProtocol::ShouldRemoveImmediately(entry.removed)) {
         entry.localDeathStarted = true;
         Actor_Kill(entry.actor);
-    } else if (entry.defeated) {
+    } else if (EnemySyncProtocol::ShouldPlayDeathSequence(entry.defeated, entry.removed)) {
         EnTite_TriggerNetworkDeath(entry.actor);
         entry.localDeathStarted = true;
     }
@@ -565,13 +564,12 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
             mSelectedEntityId = entityId;
         }
         const uint64_t sequence = state.value("sequence", static_cast<uint64_t>(0));
-        if (sequence < entry.sequence) {
+        if (!EnemySyncProtocol::ApplySnapshotSequence(mAreaEpoch, sequence, entry.epoch, entry.sequence)) {
             continue;
         }
-        entry.sequence = sequence;
         entry.latestState = state;
-        entry.defeated = state.value("defeated", false);
-        entry.removed = state.value("removed", false);
+        EnemySyncProtocol::ApplyLifecycle(state.value("defeated", false), state.value("removed", false),
+                                          entry.defeated, entry.removed);
         ApplyTektiteState(entry);
     }
 }
@@ -610,21 +608,20 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
     }
 
     const uint64_t sequence = state.value("sequence", static_cast<uint64_t>(0));
-    if (sequence <= entry.sequence) {
+    if (!EnemySyncProtocol::ApplyUpdateSequence(mAreaEpoch, sequence, entry.epoch, entry.sequence)) {
         return;
     }
-    entry.sequence = sequence;
     entry.latestState = state;
     mSnapshotReceived = true;
-    entry.defeated = state.value("defeated", false);
-    entry.removed = state.value("removed", false);
+    EnemySyncProtocol::ApplyLifecycle(state.value("defeated", false), state.value("removed", false),
+                                      entry.defeated, entry.removed);
     ApplyTektiteState(entry);
 }
 
 void EnemySyncManager::RememberRequest(Entry& entry, const std::string& requestId, bool accepted) {
     // This first slice tracks one enemy per area; retain outcomes so retries can
     // receive the same acknowledgement without applying damage a second time.
-    entry.seenRequests[requestId] = accepted;
+    EnemySyncProtocol::RememberRequest(entry.seenRequests, requestId, accepted);
 }
 
 void EnemySyncManager::RetryPendingDamageRequests(Entry& entry, uint32_t currentFrame) {
@@ -672,9 +669,9 @@ void EnemySyncManager::HandleDamageRequest(const json& payload) {
     }
 
     Entry& entry = it->second;
-    auto previous = entry.seenRequests.find(requestId);
-    if (previous != entry.seenRequests.end()) {
-        SendStateUpdate(entry, requestId, previous->second);
+    bool previousAccepted = false;
+    if (EnemySyncProtocol::TryGetRequestOutcome(entry.seenRequests, requestId, previousAccepted)) {
+        SendStateUpdate(entry, requestId, previousAccepted);
         return;
     }
 

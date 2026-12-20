@@ -1,0 +1,83 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+
+namespace EnemySyncProtocol {
+
+inline std::string MakeStaticEntityId(int16_t scene, int8_t room, int16_t actorListIndex, int16_t actorId,
+                                      int16_t params) {
+    return std::to_string(scene) + ":" + std::to_string(room) + ":" + std::to_string(actorListIndex) + ":" +
+           std::to_string(actorId) + ":" + std::to_string(params);
+}
+
+inline bool MatchesArea(const std::string& expectedTeam, int16_t expectedScene, int8_t expectedRoom,
+                        const std::string& actualTeam, int16_t actualScene, int8_t actualRoom, bool online,
+                        bool saveLoaded) {
+    return online && saveLoaded && actualTeam == expectedTeam && actualScene == expectedScene &&
+           actualRoom == expectedRoom;
+}
+
+inline void ResetSequenceForEpoch(uint64_t incomingEpoch, uint64_t& entryEpoch, uint64_t& sequence) {
+    if (incomingEpoch != 0 && entryEpoch != incomingEpoch) {
+        entryEpoch = incomingEpoch;
+        sequence = 0;
+    }
+}
+
+inline bool ApplySnapshotSequence(uint64_t incomingEpoch, uint64_t incomingSequence, uint64_t& entryEpoch,
+                                  uint64_t& currentSequence) {
+    if (incomingEpoch == 0) {
+        return false;
+    }
+    ResetSequenceForEpoch(incomingEpoch, entryEpoch, currentSequence);
+    if (incomingSequence < currentSequence) {
+        return false;
+    }
+    currentSequence = incomingSequence;
+    return true;
+}
+
+inline bool ApplyUpdateSequence(uint64_t incomingEpoch, uint64_t incomingSequence, uint64_t& entryEpoch,
+                                uint64_t& currentSequence) {
+    if (incomingEpoch == 0) {
+        return false;
+    }
+    ResetSequenceForEpoch(incomingEpoch, entryEpoch, currentSequence);
+    if (incomingSequence <= currentSequence) {
+        return false;
+    }
+    currentSequence = incomingSequence;
+    return true;
+}
+
+inline bool TryGetRequestOutcome(const std::unordered_map<std::string, bool>& outcomes, const std::string& requestId,
+                                 bool& accepted) {
+    const auto it = outcomes.find(requestId);
+    if (it == outcomes.end()) {
+        return false;
+    }
+    accepted = it->second;
+    return true;
+}
+
+inline void RememberRequest(std::unordered_map<std::string, bool>& outcomes, const std::string& requestId,
+                            bool accepted) {
+    outcomes[requestId] = accepted;
+}
+
+inline void ApplyLifecycle(bool incomingDefeated, bool incomingRemoved, bool& defeated, bool& removed) {
+    defeated = defeated || incomingDefeated || incomingRemoved;
+    removed = removed || incomingRemoved;
+}
+
+inline bool ShouldPlayDeathSequence(bool defeated, bool removed) {
+    return defeated && !removed;
+}
+
+inline bool ShouldRemoveImmediately(bool removed) {
+    return removed;
+}
+
+} // namespace EnemySyncProtocol

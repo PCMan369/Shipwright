@@ -1,0 +1,62 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
+#include "EnemySyncProtocol.h"
+
+#include <cassert>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+
+int main() {
+    using namespace EnemySyncProtocol;
+
+    const auto identityA = MakeStaticEntityId(96, 2, 17, 42, -1);
+    assert(identityA == MakeStaticEntityId(96, 2, 17, 42, -1));
+    assert(identityA != MakeStaticEntityId(96, 3, 17, 42, -1));
+    assert(identityA != MakeStaticEntityId(96, 2, 18, 42, -1));
+    assert(identityA != MakeStaticEntityId(96, 2, 17, 43, -1));
+
+    assert(MatchesArea("team-a", 96, 2, "team-a", 96, 2, true, true));
+    assert(!MatchesArea("team-a", 96, 2, "team-b", 96, 2, true, true));
+    assert(!MatchesArea("team-a", 96, 2, "team-a", 96, 3, true, true));
+    assert(!MatchesArea("team-a", 96, 2, "team-a", 96, 2, false, true));
+    assert(!MatchesArea("team-a", 96, 2, "team-a", 96, 2, true, false));
+
+    uint64_t epoch = 0;
+    uint64_t sequence = 99;
+    assert(ApplySnapshotSequence(1001, 1, epoch, sequence));
+    assert(epoch == 1001);
+    assert(sequence == 1);
+    assert(!ApplyUpdateSequence(1001, 1, epoch, sequence)); // duplicate
+    assert(ApplyUpdateSequence(1001, 2, epoch, sequence));
+    assert(!ApplyUpdateSequence(1001, 1, epoch, sequence)); // stale
+    assert(ApplySnapshotSequence(2002, 1, epoch, sequence)); // new epoch resets sequence
+    assert(epoch == 2002);
+    assert(sequence == 1);
+
+    std::unordered_map<std::string, bool> outcomes;
+    bool accepted = false;
+    assert(!TryGetRequestOutcome(outcomes, "client-1:1", accepted));
+    RememberRequest(outcomes, "client-1:1", true);
+    assert(TryGetRequestOutcome(outcomes, "client-1:1", accepted) && accepted);
+    RememberRequest(outcomes, "client-1:2", false);
+    assert(TryGetRequestOutcome(outcomes, "client-1:2", accepted) && !accepted);
+    assert(!TryGetRequestOutcome(outcomes, "client-2:1", accepted));
+
+    bool defeated = false;
+    bool removed = false;
+    ApplyLifecycle(true, false, defeated, removed);
+    assert(defeated && !removed);
+    assert(ShouldPlayDeathSequence(defeated, removed));
+    assert(!ShouldRemoveImmediately(removed));
+    ApplyLifecycle(false, true, defeated, removed);
+    assert(defeated && removed);
+    assert(!ShouldPlayDeathSequence(defeated, removed));
+    assert(ShouldRemoveImmediately(removed));
+    ApplyLifecycle(false, false, defeated, removed); // stale live state cannot resurrect a tombstone
+    assert(defeated && removed);
+
+    return 0;
+}

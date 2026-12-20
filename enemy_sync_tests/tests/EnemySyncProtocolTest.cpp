@@ -31,6 +31,10 @@ int main() {
     assert(!ShouldWinInitialAuthorityTie(80, 12));
     assert(SelectInitialAuthority(12, true) == 0);
     assert(kAuthorityDiscoveryFrames == 90);
+    assert(ShouldRequestAreaSnapshot(false, false, false));
+    assert(!ShouldRequestAreaSnapshot(false, true, false));
+    assert(!ShouldRequestAreaSnapshot(true, false, false));
+    assert(!ShouldRequestAreaSnapshot(false, false, true));
 
     uint64_t epoch = 0;
     uint64_t sequence = 99;

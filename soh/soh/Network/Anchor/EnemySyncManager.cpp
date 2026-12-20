@@ -274,7 +274,8 @@ void EnemySyncManager::Update(PlayState* play) {
     // active. This also gives simultaneous entrants a deterministic tie-break.
     if (mAuthorityClientId == 0) {
         const uint32_t candidateAuthority = FindAreaAuthority();
-        if (!mSnapshotReceived && !mPeerRequestedAuthority && !mSnapshotRequested) {
+        if (EnemySyncProtocol::ShouldRequestAreaSnapshot(mSnapshotReceived, mSnapshotRequested,
+                                                         IsCurrentAuthority())) {
             RequestAreaSnapshot();
         }
 
@@ -303,7 +304,7 @@ void EnemySyncManager::Update(PlayState* play) {
         for (auto& [entityId, entry] : mEntries) {
             entry.epoch = mAreaEpoch;
         }
-    } else if (!mSnapshotReceived && !mPeerRequestedAuthority) {
+    } else if (!mSnapshotReceived && !IsCurrentAuthority()) {
         const uint32_t elapsed = play->gameplayFrames - mSnapshotRequestFrame;
         if (!mSnapshotRequested || elapsed >= EnemySyncProtocol::kAuthorityDiscoveryFrames) {
             mSnapshotRequested = false;

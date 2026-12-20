@@ -22,6 +22,10 @@ inline uint32_t RetainAreaAuthority(uint32_t currentAuthority, uint32_t candidat
 
 inline constexpr uint32_t kAuthorityDiscoveryFrames = 90;
 
+inline bool ShouldRequestAreaSnapshot(bool snapshotReceived, bool requestPending, bool isAuthority) {
+    return !snapshotReceived && !requestPending && !isAuthority;
+}
+
 inline bool ShouldWinInitialAuthorityTie(uint32_t ownClientId, uint32_t requesterClientId) {
     return ownClientId != 0 && requesterClientId != 0 && ownClientId < requesterClientId;
 }

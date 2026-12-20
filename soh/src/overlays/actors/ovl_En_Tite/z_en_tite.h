@@ -40,6 +40,7 @@ extern "C" {
 #endif
 void EnTite_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint8_t damageEffect);
 void EnTite_TriggerNetworkDeath(Actor* actor);
+void EnTite_ResumeLocalBehavior(Actor* actor);
 #ifdef __cplusplus
 }
 #endif

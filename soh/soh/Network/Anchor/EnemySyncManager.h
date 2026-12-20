@@ -56,6 +56,7 @@ class EnemySyncManager {
     void ApplyUpdate(const nlohmann::json& payload);
     void HandleDamageRequest(const nlohmann::json& payload);
     void RememberRequest(Entry& entry, const std::string& requestId);
+    void RetryPendingDamageRequests(Entry& entry, uint32_t currentFrame);
     void SendDamageRequest(Entry& entry, Actor* actor);
     std::string TeamId() const;
 

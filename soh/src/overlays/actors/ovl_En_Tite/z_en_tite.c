@@ -909,6 +909,24 @@ void EnTite_TriggerNetworkDeath(Actor* thisx) {
     EnTite_SetupDeathCry((EnTite*)thisx);
 }
 
+void EnTite_ResumeLocalBehavior(Actor* thisx) {
+    if (thisx == NULL) {
+        return;
+    }
+
+    EnTite* this = (EnTite*)thisx;
+    this->collider.base.acFlags &= ~AC_HIT;
+    this->collider.base.atFlags &= ~AT_HIT;
+    thisx->colChkInfo.damage = 0;
+    thisx->colChkInfo.damageEffect = 0;
+
+    if (thisx->colChkInfo.health == 0) {
+        EnTite_SetupDeathCry(this);
+    } else {
+        EnTite_SetupIdle(this);
+    }
+}
+
 void EnTite_Update(Actor* thisx, PlayState* play) {
     EnTite* this = (EnTite*)thisx;
 

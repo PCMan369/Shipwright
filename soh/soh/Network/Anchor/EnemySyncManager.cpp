@@ -774,7 +774,8 @@ void EnemySyncManager::HandlePacket(const std::string& type, const json& payload
     } else if (type == Anchor::ENEMY_STATE_SNAPSHOT) {
         ApplySnapshot(payload);
     } else if (type == Anchor::ENEMY_STATE_UPDATE) {
-        if (senderId == mAuthorityClientId && senderId != 0) {
+        if (senderId == mAuthorityClientId && senderId != 0 && Anchor::Instance != nullptr &&
+            senderId != Anchor::Instance->ownClientId) {
             ApplyUpdate(payload);
         }
     } else if (type == Anchor::ENEMY_DAMAGE_REQUEST) {

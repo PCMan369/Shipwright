@@ -703,8 +703,27 @@ void EnemySyncManager::HandlePacket(const std::string& type, const json& payload
     const uint32_t senderId = payload.value("clientId", static_cast<uint32_t>(0));
 
     if (type == Anchor::ENEMY_STATE_REQUEST) {
-        if (!IsCurrentAuthority() || payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
-            payload.value("room", static_cast<int8_t>(-1)) != mRoom || !IsAreaMember(senderId)) {
+        if (payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
+            payload.value("room", static_cast<int8_t>(-1)) != mRoom || !IsAreaMember(senderId) ||
+            CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteActorListIndex"), -1) < 0) {
+            return;
+        }
+
+        // If both players entered simultaneously, use client ID only to break the
+        // initial no-authority tie. Once an authority exists, this path never replaces it.
+        if (mAuthorityClientId == 0 && Anchor::Instance != nullptr &&
+            Anchor::Instance->ownClientId < senderId) {
+            mAuthorityClientId = Anchor::Instance->ownClientId;
+            if (mAreaEpoch == 0) {
+                ++mEpochCounter;
+                mAreaEpoch = (static_cast<uint64_t>(Anchor::Instance->ownClientId) << 32) | mEpochCounter;
+            }
+            if (gPlayState != nullptr) {
+                RegisterCurrentTektite(gPlayState);
+            }
+        }
+
+        if (!IsCurrentAuthority()) {
             return;
         }
         SendAreaSnapshot(senderId);

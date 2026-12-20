@@ -229,6 +229,9 @@ class SaveManager {
                                    bool existingFileIsSupportedVanilla, std::string& serialized,
                                    bool* backupCreated = nullptr);
     void QueueOnSaveFileHook(int fileNum, int sectionID);
+    void QueueSavePopup(std::string title, std::string message);
+    void QueueUncertainSaveWarning(int fileNum);
+    void QueueSplitSaveReadOnlyWarning(int fileNum, bool justMigrated);
     void ProcessPendingSaveFileHooks();
 
     void InitMeta(int slotNum);
@@ -264,6 +267,7 @@ class SaveManager {
     std::shared_ptr<BS::thread_pool> smThreadPool;
     std::mutex saveHookMutex;
     std::vector<std::pair<int, int>> pendingSaveHooks;
+    std::vector<std::pair<std::string, std::string>> pendingSavePopups;
     std::mutex saveMtx;
     ootsplit::SaveWriteGate saveWriteGate;
 };

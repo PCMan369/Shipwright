@@ -80,6 +80,15 @@ void SohMenu::AddMenuDevTools() {
     AddWidget(path, "Resource logging", WIDGET_CVAR_CHECKBOX)
         .CVar(CVAR_DEVELOPER_TOOLS("ResourceLogging"))
         .Options(CheckboxOptions().Tooltip("Logs some resources as XML when they're loaded in binary format."));
+    AddWidget(path, "Split Save Migration", WIDGET_CVAR_CHECKBOX)
+        .CVar(CVAR_DEVELOPER_TOOLS("SplitSaveMigration"))
+        .Options(CheckboxOptions()
+                     .DefaultValue(false)
+                     .Tooltip("Experimental TASK-004 save migration. Default: Off. When enabled, the next eligible full "
+                              "save of a supported vanilla slot attempts to convert it to split-save format.\n\n"
+                              "IMPORTANT: This build can load split saves but cannot write further gameplay progress "
+                              "to them. After a successful migration, the slot is read-only in this build. Keep a "
+                              "separate backup and do not enable this on a slot you need to keep playing and saving."));
 
     AddWidget(path, "Frame Advance", WIDGET_CHECKBOX)
         .Options(CheckboxOptions().Tooltip(

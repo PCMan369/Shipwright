@@ -838,6 +838,9 @@ void SaveManager::StartupCheckAndInitMeta(int fileNum) {
             SPDLOG_ERROR("Save at {} could not be read: unexpected metadata types", fileName.string());
             fileMetaInfo[fileNum].slotStatus = SAVE_LOAD_DAMAGED;
             RegisterUnreadableSavePopup(fileNum);
+        } else {
+            // Split-format saves are loadable in C5 but intentionally read-only until a later authorized stage.
+            QueueSplitSaveReadOnlyWarning(fileNum, false);
         }
         return;
     }
@@ -1687,13 +1690,52 @@ void SaveManager::QueueOnSaveFileHook(int fileNum, int sectionID) {
     pendingSaveHooks.emplace_back(fileNum, sectionID);
 }
 
+void SaveManager::QueueSavePopup(std::string title, std::string message) {
+    std::lock_guard<std::mutex> guard(saveHookMutex);
+    pendingSavePopups.emplace_back(std::move(title), std::move(message));
+}
+
+void SaveManager::QueueUncertainSaveWarning(int fileNum) {
+    QueueSavePopup(
+        "Save Could Not Be Confirmed",
+        "The game could not confirm whether the last save to slot " + std::to_string(fileNum + 1) +
+            " completed. The replacement may have happened, but the file could not be verified.\n\n" +
+            "To avoid overwriting a potentially valid save, further saves to this slot are blocked for this session. " +
+            "Close and relaunch the game so the file is re-read and classified. Do not assume progress since the " +
+            "last confirmed save was saved. Keep a separate copy of the save file before further troubleshooting.");
+}
+
+void SaveManager::QueueSplitSaveReadOnlyWarning(int fileNum, bool justMigrated) {
+    if (justMigrated) {
+        QueueSavePopup(
+            "Split Save Migrated - Read Only",
+            "The save in slot " + std::to_string(fileNum + 1) +
+                " was successfully converted to split-save format. This build can load it, but cannot save further " +
+                "gameplay progress to it. Any changes made after this migrated snapshot will not be saved. Keep a " +
+                "separate backup and do not use this slot for progress you need to preserve.");
+    } else {
+        QueueSavePopup(
+            "Split Save Is Read Only in This Build",
+            "Slot " + std::to_string(fileNum + 1) +
+                " uses split-save format. This build can load the file, but split-format writes are disabled. " +
+                "Progress made while playing this slot will not be saved. Do not use this slot for progress you " +
+                "need to keep.");
+    }
+}
+
 void SaveManager::ProcessPendingSaveFileHooks() {
-    std::vector<std::pair<int, int>> pending;
+    std::vector<std::pair<int, int>> pendingHooks;
+    std::vector<std::pair<std::string, std::string>> pendingPopups;
     {
         std::lock_guard<std::mutex> guard(saveHookMutex);
-        pending.swap(pendingSaveHooks);
+        pendingHooks.swap(pendingSaveHooks);
+        pendingPopups.swap(pendingSavePopups);
     }
-    for (const auto& request : pending) {
+    // Register popups only from the game thread. Save workers enqueue warnings and never touch the UI directly.
+    for (auto& popup : pendingPopups) {
+        SohGui::RegisterPopup(std::move(popup.first), std::move(popup.second));
+    }
+    for (const auto& request : pendingHooks) {
         GameInteractor::Instance->ExecuteHooks<GameInteractor::OnSaveFile>(request.first, request.second);
     }
 }
@@ -1706,6 +1748,7 @@ void SaveManager::SaveFileThreaded(const SaveRequest& request) {
 
     ootsplit::CommitResult result;
     bool legacyPlatformWriteSucceeded = false;
+    bool migrationCommitted = false;
     {
         std::lock_guard<std::mutex> guard(saveMtx);
         if (request.fileNum < 0 || request.fileNum >= MaxFiles) return;
@@ -1772,6 +1815,14 @@ void SaveManager::SaveFileThreaded(const SaveRequest& request) {
             fileMetaInfo[request.fileNum].valid = false;
             fileMetaInfo[request.fileNum].slotStatus = SAVE_LOAD_DAMAGED;
         }
+        migrationCommitted = request.splitFormat && installedSplitFormat &&
+                             result.outcome == ootsplit::CommitOutcome::COMMITTED;
+    }
+
+    if (result.outcome == ootsplit::CommitOutcome::INDETERMINATE && !legacyPlatformWriteSucceeded) {
+        QueueUncertainSaveWarning(request.fileNum);
+    } else if (migrationCommitted) {
+        QueueSplitSaveReadOnlyWarning(request.fileNum, true);
     }
 
     if (result.outcome == ootsplit::CommitOutcome::COMMITTED) {
@@ -2007,6 +2058,7 @@ ootsplit::CommitResult SaveManager::CommitSnapshotSync(int fileNum, int sectionI
     ootsplit::CommitResult result;
     bool hookAfterCommit = false;
     bool legacyPlatformWriteSucceeded = false;
+    bool migrationCommitted = false;
     {
         std::lock_guard<std::mutex> guard(saveMtx);
         if (fileMetaInfo[fileNum].splitFormat) {
@@ -2074,6 +2126,8 @@ ootsplit::CommitResult SaveManager::CommitSnapshotSync(int fileNum, int sectionI
                 fileMetaInfo[fileNum].valid = false;
                 fileMetaInfo[fileNum].slotStatus = SAVE_LOAD_DAMAGED;
             }
+            migrationCommitted = migrationCandidate && installedSplitFormat &&
+                                 result.outcome == ootsplit::CommitOutcome::COMMITTED;
         } catch (const std::exception& e) {
             currentJsonContext = nullptr;
             return {ootsplit::CommitOutcome::NOT_COMMITTED, std::string("could not prepare synchronous save: ") + e.what()};
@@ -2084,6 +2138,11 @@ ootsplit::CommitResult SaveManager::CommitSnapshotSync(int fileNum, int sectionI
         saveWriteGate.MarkCommitted(token);
     }
     barrier.Release(); // callbacks must not run while the admission barrier is closed
+    if (result.outcome == ootsplit::CommitOutcome::INDETERMINATE && !legacyPlatformWriteSucceeded) {
+        QueueUncertainSaveWarning(fileNum);
+    } else if (migrationCommitted) {
+        QueueSplitSaveReadOnlyWarning(fileNum, true);
+    }
     if (hookAfterCommit) QueueOnSaveFileHook(fileNum, sectionID);
     return result;
 }

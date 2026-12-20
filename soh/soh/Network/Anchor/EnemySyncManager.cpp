@@ -186,7 +186,8 @@ void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
             const int16_t index = GetActorListIndex(actor);
             const std::string candidateId = EnemySyncProtocol::MakeStaticEntityId(
                 mScene, mRoom, index, actor->id, actor->params);
-            if (index == expectedActorListIndex &&
+            if (EnemySyncProtocol::MatchesPinnedTektite(expectedRoom, expectedActorListIndex, actor->room,
+                                                                   index) &&
                 (mSelectedEntityId.empty() || candidateId == mSelectedEntityId)) {
                 selected = actor;
                 selectedIndex = index;

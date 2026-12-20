@@ -30,6 +30,12 @@ inline bool ShouldWinInitialAuthorityTie(uint32_t ownClientId, uint32_t requeste
     return ownClientId != 0 && requesterClientId != 0 && ownClientId < requesterClientId;
 }
 
+inline bool MatchesPinnedTektite(int8_t expectedRoom, int16_t expectedActorListIndex, int8_t actorRoom,
+                                 int16_t actorListIndex) {
+    return expectedRoom >= 0 && expectedActorListIndex >= 0 &&
+           (actorRoom == expectedRoom || actorRoom == -1) && actorListIndex == expectedActorListIndex;
+}
+
 inline bool MatchesArea(const std::string& expectedTeam, int16_t expectedScene, int8_t expectedRoom,
                         const std::string& actualTeam, int16_t actualScene, int8_t actualRoom, bool online,
                         bool saveLoaded) {

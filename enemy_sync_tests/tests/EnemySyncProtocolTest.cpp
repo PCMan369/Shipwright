@@ -23,6 +23,12 @@ int main() {
     assert(!MatchesArea("team-a", 96, 2, "team-a", 96, 3, true, true));
     assert(!MatchesArea("team-a", 96, 2, "team-a", 96, 2, false, true));
     assert(!MatchesArea("team-a", 96, 2, "team-a", 96, 2, true, false));
+    assert(MatchesPinnedTektite(2, 17, 2, 17));
+    assert(MatchesPinnedTektite(2, 17, -1, 17)); // room-global actor
+    assert(!MatchesPinnedTektite(2, 17, 3, 17));
+    assert(!MatchesPinnedTektite(2, 17, 2, 18));
+    assert(!MatchesPinnedTektite(-1, 17, 2, 17));
+    assert(!MatchesPinnedTektite(2, -1, 2, 17));
 
     const uint32_t firstAuthority = RetainAreaAuthority(0, SelectInitialAuthority(80, false));
     assert(firstAuthority == 80);

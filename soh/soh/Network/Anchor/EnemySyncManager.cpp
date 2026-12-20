@@ -1,0 +1,671 @@
+#include "EnemySyncManager.h"
+
+#include <algorithm>
+#include <limits>
+#include <utility>
+
+#include "Anchor.h"
+#include "soh/ObjectExtension/ActorListIndex.h"
+#include "soh/ObjectExtension/ObjectExtension.h"
+#include "src/overlays/actors/ovl_En_Tite/z_en_tite.h"
+
+extern "C" {
+#include "functions.h"
+#include "variables.h"
+extern PlayState* gPlayState;
+}
+
+namespace {
+constexpr int16_t kTektiteTestScene = 96;
+constexpr int kStateUpdateFrameInterval = 3;
+constexpr size_t kRecentRequestLimit = 512;
+
+struct EnemySyncActorData {
+    std::string entityId;
+};
+static ObjectExtension::Register<EnemySyncActorData> EnemySyncActorDataRegister;
+
+using json = nlohmann::json;
+
+bool ReadVec3f(const json& value, Vec3f* out) {
+    if (!value.is_array() || value.size() != 3) {
+        return false;
+    }
+    out->x = value[0].get<float>();
+    out->y = value[1].get<float>();
+    out->z = value[2].get<float>();
+    return true;
+}
+
+bool ReadVec3s(const json& value, Vec3s* out) {
+    if (!value.is_array() || value.size() != 3) {
+        return false;
+    }
+    out->x = value[0].get<int16_t>();
+    out->y = value[1].get<int16_t>();
+    out->z = value[2].get<int16_t>();
+    return true;
+}
+
+json WriteVec3f(const Vec3f& value) {
+    return json::array({ value.x, value.y, value.z });
+}
+
+json WriteVec3s(const Vec3s& value) {
+    return json::array({ value.x, value.y, value.z });
+}
+
+bool IsSupportedTektite(const Actor* actor, int8_t room) {
+    return actor != nullptr && actor->id == ACTOR_EN_TITE && actor->params == TEKTITE_RED &&
+           (actor->room == room || actor->room == -1) && GetActorListIndex(actor) >= 0;
+}
+} // namespace
+
+EnemySyncManager& EnemySyncManager::Instance() {
+    static EnemySyncManager instance;
+    return instance;
+}
+
+std::string EnemySyncManager::TeamId() const {
+    return CVarGetString(CVAR_REMOTE_ANCHOR("TeamId"), "default");
+}
+
+void EnemySyncManager::RefreshArea(PlayState* play) {
+    const int16_t scene = play->sceneNum;
+    const int8_t room = play->roomCtx.curRoom.num;
+    const std::string key = std::to_string(scene) + ":" + std::to_string(room);
+
+    if (key == mAreaKey) {
+        return;
+    }
+
+    for (const auto& [actor, entityId] : mActorToEntity) {
+        ObjectExtension::GetInstance().Remove<EnemySyncActorData>(actor);
+    }
+
+    mEntries.clear();
+    mActorToEntity.clear();
+    mAreaKey = key;
+    mScene = scene;
+    mRoom = room;
+    mAreaEpoch = 0;
+    mAuthorityClientId = 0;
+    mSnapshotRequested = false;
+}
+
+uint32_t EnemySyncManager::FindAreaAuthority() const {
+    if (Anchor::Instance == nullptr || Anchor::Instance->ownClientId == 0) {
+        return 0;
+    }
+
+    const uint32_t ownId = Anchor::Instance->ownClientId;
+    uint32_t authorityId = ownId;
+    const std::string teamId = TeamId();
+
+    for (const auto& [clientId, client] : Anchor::Instance->clients) {
+        if (clientId == ownId || !client.online || !client.isSaveLoaded || client.teamId != teamId ||
+            client.sceneNum != mScene || client.curRoomNum != mRoom) {
+            continue;
+        }
+
+        authorityId = std::min(authorityId, clientId);
+    }
+
+    return authorityId;
+}
+
+bool EnemySyncManager::IsAreaMember(uint32_t clientId) const {
+    if (Anchor::Instance == nullptr) {
+        return false;
+    }
+
+    auto it = Anchor::Instance->clients.find(clientId);
+    if (it == Anchor::Instance->clients.end()) {
+        return false;
+    }
+
+    const AnchorClient& client = it->second;
+    return client.online && client.isSaveLoaded && client.teamId == TeamId() && client.sceneNum == mScene &&
+           client.curRoomNum == mRoom;
+}
+
+bool EnemySyncManager::IsCurrentAuthority() const {
+    return Anchor::Instance != nullptr && Anchor::Instance->ownClientId != 0 &&
+           mAuthorityClientId == Anchor::Instance->ownClientId;
+}
+
+void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
+    if (mScene != kTektiteTestScene || mRoom < 0) {
+        return;
+    }
+
+    Actor* selected = nullptr;
+    int16_t selectedIndex = std::numeric_limits<int16_t>::max();
+
+    Actor* actor = play->actorCtx.actorLists[ACTORCAT_ENEMY].head;
+    while (actor != nullptr) {
+        if (IsSupportedTektite(actor, mRoom)) {
+            const int16_t index = GetActorListIndex(actor);
+            if (index < selectedIndex) {
+                selected = actor;
+                selectedIndex = index;
+            }
+        }
+        actor = actor->next;
+    }
+
+    if (selected == nullptr) {
+        return;
+    }
+
+    const std::string entityId = std::to_string(mScene) + ":" + std::to_string(mRoom) + ":" +
+                                 std::to_string(selectedIndex) + ":" + std::to_string(selected->id) + ":" +
+                                 std::to_string(selected->params);
+
+    auto [it, inserted] = mEntries.try_emplace(entityId);
+    Entry& entry = it->second;
+    entry.entityId = entityId;
+
+    if (entry.actor != selected) {
+        if (entry.actor != nullptr) {
+            mActorToEntity.erase(entry.actor);
+            ObjectExtension::GetInstance().Remove<EnemySyncActorData>(entry.actor);
+        }
+        entry.actor = selected;
+        mActorToEntity[selected] = entityId;
+        ObjectExtension::GetInstance().Set<EnemySyncActorData>(selected, EnemySyncActorData{ entityId });
+        if (!entry.latestState.is_null() && !entry.latestState.empty()) {
+            ApplyTektiteState(entry);
+        }
+    }
+
+    if (inserted && IsCurrentAuthority()) {
+        entry.epoch = mAreaEpoch;
+    }
+}
+
+void EnemySyncManager::RequestAreaSnapshot() {
+    if (Anchor::Instance == nullptr || !Anchor::Instance->isConnected || mSnapshotRequested || IsCurrentAuthority()) {
+        return;
+    }
+
+    json payload;
+    payload["type"] = Anchor::ENEMY_STATE_REQUEST;
+    payload["targetTeamId"] = TeamId();
+    payload["scene"] = mScene;
+    payload["room"] = mRoom;
+    payload["quiet"] = true;
+    Anchor::Instance->SendJsonToRemote(payload);
+    mSnapshotRequested = true;
+}
+
+void EnemySyncManager::Update(PlayState* play) {
+    if (play == nullptr || Anchor::Instance == nullptr || !Anchor::Instance->isConnected ||
+        !Anchor::Instance->IsSaveLoaded()) {
+        return;
+    }
+
+    RefreshArea(play);
+    if (mScene != kTektiteTestScene) {
+        return;
+    }
+
+    const uint32_t previousAuthority = mAuthorityClientId;
+    mAuthorityClientId = FindAreaAuthority();
+
+    if (mAuthorityClientId == 0) {
+        return;
+    }
+
+    if (IsCurrentAuthority() && mAreaEpoch == 0) {
+        ++mEpochCounter;
+        mAreaEpoch = (static_cast<uint64_t>(Anchor::Instance->ownClientId) << 32) | mEpochCounter;
+    } else if (previousAuthority != 0 && previousAuthority != mAuthorityClientId) {
+        mSnapshotRequested = false;
+    }
+
+    RegisterCurrentTektite(play);
+
+    for (auto& [entityId, entry] : mEntries) {
+        if (IsCurrentAuthority()) {
+            entry.epoch = mAreaEpoch;
+        } else if (entry.epoch == 0) {
+            RequestAreaSnapshot();
+        }
+    }
+}
+
+void EnemySyncManager::OnSceneSpawnActors() {
+    if (gPlayState != nullptr) {
+        Update(gPlayState);
+    }
+}
+
+json EnemySyncManager::BuildTektiteState(const Entry& entry) const {
+    json state;
+    if (entry.actor == nullptr) {
+        return state;
+    }
+
+    const EnTite* tektite = reinterpret_cast<const EnTite*>(entry.actor);
+    state["entityId"] = entry.entityId;
+    state["epoch"] = entry.epoch;
+    state["sequence"] = entry.sequence;
+    state["defeated"] = entry.defeated;
+    state["removed"] = entry.removed;
+    state["health"] = entry.actor->colChkInfo.health;
+    state["worldPos"] = WriteVec3f(entry.actor->world.pos);
+    state["worldRot"] = WriteVec3s(entry.actor->world.rot);
+    state["shapeRot"] = WriteVec3s(entry.actor->shape.rot);
+    state["velocity"] = WriteVec3f(entry.actor->velocity);
+    state["speedXZ"] = entry.actor->speedXZ;
+    state["gravity"] = entry.actor->gravity;
+    state["shapeYOffset"] = entry.actor->shape.yOffset;
+    state["colorFilterTimer"] = entry.actor->colorFilterTimer;
+    state["colorFilterParams"] = entry.actor->colorFilterParams;
+    state["action"] = tektite->action;
+    state["flipState"] = tektite->flipState;
+    state["actionVar1"] = tektite->actionVar1;
+    state["actionVar2"] = tektite->actionVar2;
+    state["spawnIceTimer"] = tektite->spawnIceTimer;
+    state["damageEffect"] = tektite->damageEffect;
+
+    json joints = json::array();
+    json morphs = json::array();
+    for (int i = 0; i < 25; ++i) {
+        joints.push_back(WriteVec3s(tektite->jointTable[i]));
+        morphs.push_back(WriteVec3s(tektite->morphTable[i]));
+    }
+    state["jointTable"] = std::move(joints);
+    state["morphTable"] = std::move(morphs);
+    return state;
+}
+
+void EnemySyncManager::ApplyTektiteState(Entry& entry) {
+    if (entry.actor == nullptr || entry.latestState.is_null() || entry.latestState.empty()) {
+        return;
+    }
+
+    const json& state = entry.latestState;
+    if (state.value("entityId", std::string()) != entry.entityId ||
+        state.value("epoch", static_cast<uint64_t>(0)) != mAreaEpoch) {
+        return;
+    }
+
+    EnTite* tektite = reinterpret_cast<EnTite*>(entry.actor);
+    Vec3f worldPos = entry.actor->world.pos;
+    Vec3f velocity = entry.actor->velocity;
+    Vec3s worldRot = entry.actor->world.rot;
+    Vec3s shapeRot = entry.actor->shape.rot;
+
+    if (state.contains("worldPos") && ReadVec3f(state["worldPos"], &worldPos)) {
+        entry.actor->world.pos = worldPos;
+    }
+    if (state.contains("velocity") && ReadVec3f(state["velocity"], &velocity)) {
+        entry.actor->velocity = velocity;
+    }
+    if (state.contains("worldRot") && ReadVec3s(state["worldRot"], &worldRot)) {
+        entry.actor->world.rot = worldRot;
+    }
+    if (state.contains("shapeRot") && ReadVec3s(state["shapeRot"], &shapeRot)) {
+        entry.actor->shape.rot = shapeRot;
+    }
+
+    entry.actor->colChkInfo.health = state.value("health", entry.actor->colChkInfo.health);
+    entry.actor->speedXZ = state.value("speedXZ", entry.actor->speedXZ);
+    entry.actor->gravity = state.value("gravity", entry.actor->gravity);
+    entry.actor->shape.yOffset = state.value("shapeYOffset", entry.actor->shape.yOffset);
+    entry.actor->colorFilterTimer = state.value("colorFilterTimer", entry.actor->colorFilterTimer);
+    entry.actor->colorFilterParams = state.value("colorFilterParams", entry.actor->colorFilterParams);
+    tektite->action = state.value("action", tektite->action);
+    tektite->flipState = state.value("flipState", tektite->flipState);
+    tektite->actionVar1 = state.value("actionVar1", tektite->actionVar1);
+    tektite->actionVar2 = state.value("actionVar2", tektite->actionVar2);
+    tektite->spawnIceTimer = state.value("spawnIceTimer", tektite->spawnIceTimer);
+    tektite->damageEffect = state.value("damageEffect", tektite->damageEffect);
+
+    auto copyPose = [](const json& source, Vec3s* target) {
+        if (!source.is_array() || source.size() != 25) {
+            return;
+        }
+        for (int i = 0; i < 25; ++i) {
+            ReadVec3s(source[i], &target[i]);
+        }
+    };
+
+    if (state.contains("jointTable")) {
+        copyPose(state["jointTable"], tektite->jointTable);
+    }
+    if (state.contains("morphTable")) {
+        copyPose(state["morphTable"], tektite->morphTable);
+    }
+
+    entry.defeated = state.value("defeated", entry.defeated);
+    entry.removed = state.value("removed", entry.removed);
+
+    if (entry.removed && !entry.localDeathStarted) {
+        Actor_Kill(entry.actor);
+    } else if (entry.defeated && !entry.localDeathStarted) {
+        EnTite_TriggerNetworkDeath(entry.actor);
+        entry.localDeathStarted = true;
+    }
+}
+
+void EnemySyncManager::SendStateUpdate(Entry& entry) {
+    if (Anchor::Instance == nullptr || !Anchor::Instance->isConnected || !IsCurrentAuthority()) {
+        return;
+    }
+
+    ++entry.sequence;
+    json state = BuildTektiteState(entry);
+    state["sequence"] = entry.sequence;
+
+    json payload;
+    payload["type"] = Anchor::ENEMY_STATE_UPDATE;
+    payload["targetTeamId"] = TeamId();
+    payload["scene"] = mScene;
+    payload["room"] = mRoom;
+    payload["authorityClientId"] = Anchor::Instance->ownClientId;
+    payload["epoch"] = mAreaEpoch;
+    payload["state"] = std::move(state);
+    payload["quiet"] = true;
+    Anchor::Instance->SendJsonToRemote(payload);
+}
+
+void EnemySyncManager::SendAreaSnapshot(uint32_t targetClientId) {
+    if (Anchor::Instance == nullptr || !IsCurrentAuthority()) {
+        return;
+    }
+
+    json records = json::array();
+    uint64_t highWater = 0;
+    for (auto& [entityId, entry] : mEntries) {
+        entry.epoch = mAreaEpoch;
+        if (entry.actor != nullptr && !entry.removed && entry.actor->colChkInfo.health == 0) {
+            entry.defeated = true;
+        }
+        if (entry.actor != nullptr) {
+            json state = BuildTektiteState(entry);
+            records.push_back(state);
+            highWater = std::max(highWater, entry.sequence);
+        }
+    }
+
+    json payload;
+    payload["type"] = Anchor::ENEMY_STATE_SNAPSHOT;
+    payload["targetClientId"] = targetClientId;
+    payload["scene"] = mScene;
+    payload["room"] = mRoom;
+    payload["authorityClientId"] = Anchor::Instance->ownClientId;
+    payload["epoch"] = mAreaEpoch;
+    payload["highWater"] = highWater;
+    payload["records"] = std::move(records);
+    payload["quiet"] = true;
+    Anchor::Instance->SendJsonToRemote(payload);
+}
+
+void EnemySyncManager::ApplySnapshot(const json& payload) {
+    if (payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
+        payload.value("room", static_cast<int8_t>(-1)) != mRoom ||
+        payload.value("authorityClientId", static_cast<uint32_t>(0)) != mAuthorityClientId) {
+        return;
+    }
+
+    mAreaEpoch = payload.value("epoch", static_cast<uint64_t>(0));
+    mSnapshotRequested = false;
+
+    if (!payload.contains("records") || !payload["records"].is_array()) {
+        return;
+    }
+
+    for (const auto& state : payload["records"]) {
+        const std::string entityId = state.value("entityId", std::string());
+        if (entityId.empty() || state.value("epoch", static_cast<uint64_t>(0)) != mAreaEpoch) {
+            continue;
+        }
+
+        Entry& entry = mEntries[entityId];
+        entry.entityId = entityId;
+        entry.epoch = mAreaEpoch;
+        const uint64_t sequence = state.value("sequence", static_cast<uint64_t>(0));
+        if (sequence < entry.sequence) {
+            continue;
+        }
+        entry.sequence = sequence;
+        entry.latestState = state;
+        entry.defeated = state.value("defeated", false);
+        entry.removed = state.value("removed", false);
+        ApplyTektiteState(entry);
+    }
+}
+
+void EnemySyncManager::ApplyUpdate(const json& payload) {
+    if (payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
+        payload.value("room", static_cast<int8_t>(-1)) != mRoom ||
+        payload.value("authorityClientId", static_cast<uint32_t>(0)) != mAuthorityClientId ||
+        payload.value("epoch", static_cast<uint64_t>(0)) != mAreaEpoch || !payload.contains("state")) {
+        return;
+    }
+
+    const json& state = payload["state"];
+    const std::string entityId = state.value("entityId", std::string());
+    if (entityId.empty()) {
+        return;
+    }
+
+    Entry& entry = mEntries[entityId];
+    entry.entityId = entityId;
+    const uint64_t sequence = state.value("sequence", static_cast<uint64_t>(0));
+    if (sequence <= entry.sequence) {
+        return;
+    }
+
+    entry.epoch = mAreaEpoch;
+    entry.sequence = sequence;
+    entry.latestState = state;
+    entry.defeated = state.value("defeated", false);
+    entry.removed = state.value("removed", false);
+    ApplyTektiteState(entry);
+}
+
+void EnemySyncManager::RememberRequest(Entry& entry, const std::string& requestId) {
+    entry.seenRequests.insert(requestId);
+    entry.requestOrder.push_back(requestId);
+
+    while (entry.requestOrder.size() > kRecentRequestLimit) {
+        entry.seenRequests.erase(entry.requestOrder.front());
+        entry.requestOrder.pop_front();
+    }
+}
+
+void EnemySyncManager::HandleDamageRequest(const json& payload) {
+    if (!IsCurrentAuthority() || payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
+        payload.value("room", static_cast<int8_t>(-1)) != mRoom ||
+        payload.value("epoch", static_cast<uint64_t>(0)) != mAreaEpoch) {
+        return;
+    }
+
+    const uint32_t senderId = payload.value("clientId", static_cast<uint32_t>(0));
+    if (senderId == 0 || senderId == Anchor::Instance->ownClientId || !IsAreaMember(senderId)) {
+        return;
+    }
+
+    const std::string entityId = payload.value("entityId", std::string());
+    const std::string requestId = payload.value("requestId", std::string());
+    auto it = mEntries.find(entityId);
+    if (it == mEntries.end() || it->second.actor == nullptr || requestId.empty()) {
+        return;
+    }
+
+    Entry& entry = it->second;
+    if (entry.defeated || entry.removed || entry.epoch != mAreaEpoch || entry.seenRequests.contains(requestId)) {
+        return;
+    }
+
+    const int damage = payload.value("damage", 0);
+    const int effect = payload.value("damageEffect", -1);
+    if (damage < 0 || damage > 8 || effect < 0 || effect > 255) {
+        return;
+    }
+
+    RememberRequest(entry, requestId);
+    EnTite_ApplyNetworkDamage(entry.actor, gPlayState, static_cast<int16_t>(damage), static_cast<uint8_t>(effect));
+
+    if (entry.actor->colChkInfo.health == 0) {
+        entry.defeated = true;
+    }
+    SendStateUpdate(entry);
+}
+
+void EnemySyncManager::HandlePacket(const std::string& type, const json& payload) {
+    const uint32_t senderId = payload.value("clientId", static_cast<uint32_t>(0));
+
+    if (type == Anchor::ENEMY_STATE_REQUEST) {
+        if (!IsCurrentAuthority() || payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
+            payload.value("room", static_cast<int8_t>(-1)) != mRoom || !IsAreaMember(senderId)) {
+            return;
+        }
+        SendAreaSnapshot(senderId);
+    } else if (type == Anchor::ENEMY_STATE_SNAPSHOT) {
+        if (senderId == mAuthorityClientId) {
+            ApplySnapshot(payload);
+        }
+    } else if (type == Anchor::ENEMY_STATE_UPDATE) {
+        if (senderId == mAuthorityClientId) {
+            ApplyUpdate(payload);
+        }
+    } else if (type == Anchor::ENEMY_DAMAGE_REQUEST) {
+        HandleDamageRequest(payload);
+    }
+}
+
+void EnemySyncManager::SendDamageRequest(Entry& entry, Actor* actor) {
+    if (Anchor::Instance == nullptr || !Anchor::Instance->isConnected || entry.epoch == 0) {
+        return;
+    }
+
+    json payload;
+    payload["type"] = Anchor::ENEMY_DAMAGE_REQUEST;
+    payload["targetTeamId"] = TeamId();
+    payload["scene"] = mScene;
+    payload["room"] = mRoom;
+    payload["epoch"] = entry.epoch;
+    payload["entityId"] = entry.entityId;
+    payload["requestId"] = std::to_string(Anchor::Instance->ownClientId) + ":" +
+                           std::to_string(++mNextRequestId);
+    payload["damage"] = actor->colChkInfo.damage;
+    payload["damageEffect"] = actor->colChkInfo.damageEffect;
+    payload["quiet"] = true;
+    Anchor::Instance->SendJsonToRemote(payload);
+}
+
+bool EnemySyncManager::BeforeTektiteUpdate(Actor* actor, PlayState* play) {
+    auto actorIt = mActorToEntity.find(actor);
+    if (actorIt == mActorToEntity.end() || IsCurrentAuthority()) {
+        return false;
+    }
+
+    auto entryIt = mEntries.find(actorIt->second);
+    if (entryIt == mEntries.end()) {
+        return false;
+    }
+
+    Entry& entry = entryIt->second;
+    if ((reinterpret_cast<EnTite*>(actor)->collider.base.acFlags & AC_HIT) != 0) {
+        SendDamageRequest(entry, actor);
+        reinterpret_cast<EnTite*>(actor)->collider.base.acFlags &= ~AC_HIT;
+        actor->colChkInfo.damage = 0;
+    }
+
+    if (entry.removed && !entry.localDeathStarted) {
+        Actor_Kill(actor);
+        return true;
+    }
+
+    if (!entry.latestState.is_null() && !entry.latestState.empty()) {
+        ApplyTektiteState(entry);
+    }
+
+    if (entry.defeated && !entry.localDeathStarted) {
+        EnTite_TriggerNetworkDeath(actor);
+        entry.localDeathStarted = true;
+    }
+
+    // Let the ordinary local death sequence finish so each player gets its own
+    // local death effects and collectible; otherwise the remote enemy is fully mirrored.
+    return !entry.localDeathStarted;
+}
+
+void EnemySyncManager::AfterTektiteUpdate(Actor* actor, PlayState* play) {
+    if (!IsCurrentAuthority() || play == nullptr || (play->gameplayFrames % kStateUpdateFrameInterval) != 0) {
+        return;
+    }
+
+    auto actorIt = mActorToEntity.find(actor);
+    if (actorIt == mActorToEntity.end()) {
+        return;
+    }
+
+    auto entryIt = mEntries.find(actorIt->second);
+    if (entryIt == mEntries.end() || entryIt->second.removed) {
+        return;
+    }
+
+    Entry& entry = entryIt->second;
+    if (actor->colChkInfo.health == 0) {
+        entry.defeated = true;
+    }
+    SendStateUpdate(entry);
+}
+
+void EnemySyncManager::OnActorKill(Actor* actor) {
+    auto actorIt = mActorToEntity.find(actor);
+    if (actorIt == mActorToEntity.end() || !IsCurrentAuthority()) {
+        return;
+    }
+
+    auto entryIt = mEntries.find(actorIt->second);
+    if (entryIt == mEntries.end()) {
+        return;
+    }
+
+    Entry& entry = entryIt->second;
+    if (entry.defeated && !entry.removed) {
+        entry.removed = true;
+        SendStateUpdate(entry);
+    }
+}
+
+void EnemySyncManager::OnActorDestroy(Actor* actor) {
+    auto actorIt = mActorToEntity.find(actor);
+    if (actorIt == mActorToEntity.end()) {
+        ObjectExtension::GetInstance().Remove<EnemySyncActorData>(actor);
+        return;
+    }
+
+    mActorToEntity.erase(actorIt);
+    ObjectExtension::GetInstance().Remove<EnemySyncActorData>(actor);
+
+    for (auto& [entityId, entry] : mEntries) {
+        if (entry.actor == actor) {
+            entry.actor = nullptr;
+            break;
+        }
+    }
+}
+
+extern "C" bool EnemySync_TektiteBeforeUpdate(Actor* actor, PlayState* play) {
+    return EnemySyncManager::Instance().BeforeTektiteUpdate(actor, play);
+}
+
+extern "C" void EnemySync_TektiteAfterUpdate(Actor* actor, PlayState* play) {
+    EnemySyncManager::Instance().AfterTektiteUpdate(actor, play);
+}
+
+extern "C" void EnemySync_OnActorKill(Actor* actor) {
+    EnemySyncManager::Instance().OnActorKill(actor);
+}
+
+extern "C" void EnemySync_OnActorDestroy(Actor* actor) {
+    EnemySyncManager::Instance().OnActorDestroy(actor);
+}

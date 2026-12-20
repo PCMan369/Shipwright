@@ -35,4 +35,7 @@ typedef struct EnTite {
     /* 0x036C */ Vec3f backLeftFootPos;
 } EnTite; // size = 0x0378
 
+void EnTite_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint8_t damageEffect);
+void EnTite_TriggerNetworkDeath(Actor* actor);
+
 #endif

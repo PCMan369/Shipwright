@@ -138,6 +138,10 @@ class Anchor : public Network {
     inline static const std::string UPDATE_DUNGEON_ITEMS = "UPDATE_DUNGEON_ITEMS";
     inline static const std::string UPDATE_ROOM_STATE = "UPDATE_ROOM_STATE";
     inline static const std::string UPDATE_TEAM_STATE = "UPDATE_TEAM_STATE";
+    inline static const std::string ENEMY_STATE_REQUEST = "ENEMY_STATE_REQUEST";
+    inline static const std::string ENEMY_STATE_SNAPSHOT = "ENEMY_STATE_SNAPSHOT";
+    inline static const std::string ENEMY_DAMAGE_REQUEST = "ENEMY_DAMAGE_REQUEST";
+    inline static const std::string ENEMY_STATE_UPDATE = "ENEMY_STATE_UPDATE";
 
     static Anchor* Instance;
     std::map<uint32_t, AnchorClient> clients;

@@ -3,6 +3,7 @@
 #include "Anchor.h"
 #include "soh/Enhancements/nametag.h"
 #include "soh/ObjectExtension/ObjectExtension.h"
+#include "EnemySyncManager.h"
 
 extern "C" {
 #include "macros.h"
@@ -171,6 +172,9 @@ void Anchor::ProcessIncomingPacketQueue() {
                 HandlePacket_UpdateRoomState(payload);
             else if (packetType == UPDATE_DUNGEON_ITEMS)
                 HandlePacket_UpdateDungeonItems(payload);
+            else if (packetType == ENEMY_STATE_REQUEST || packetType == ENEMY_STATE_SNAPSHOT ||
+                     packetType == ENEMY_DAMAGE_REQUEST || packetType == ENEMY_STATE_UPDATE)
+                EnemySyncManager::Instance().HandlePacket(packetType, payload);
         } catch (const std::exception& e) {
             SPDLOG_ERROR("[Anchor] Exception while processing incoming packet {}", e.what());
             SPDLOG_ERROR("[Anchor] Packet: {}", payload.dump());

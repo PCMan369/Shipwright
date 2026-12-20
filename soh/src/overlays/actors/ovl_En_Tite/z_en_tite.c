@@ -10,6 +10,7 @@
 #include "vt.h"
 #include "objects/object_tite/object_tite.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
+#include "soh/Network/Anchor/EnemySyncManager.h"
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE | ACTOR_FLAG_UPDATE_CULLING_DISABLED)
 
@@ -888,8 +889,36 @@ void EnTite_CheckDamage(Actor* thisx, PlayState* play) {
     }
 }
 
+void EnTite_ApplyNetworkDamage(Actor* thisx, PlayState* play, int16_t damage, uint8_t damageEffect) {
+    EnTite* this = (EnTite*)thisx;
+    if (thisx == NULL || play == NULL || thisx->colChkInfo.health == 0 || this->action < TEKTITE_IDLE) {
+        return;
+    }
+
+    thisx->colChkInfo.damage = damage;
+    thisx->colChkInfo.damageEffect = damageEffect;
+    this->collider.base.acFlags |= AC_HIT;
+    EnTite_CheckDamage(thisx, play);
+}
+
+void EnTite_TriggerNetworkDeath(Actor* thisx) {
+    if (thisx == NULL) {
+        return;
+    }
+    EnTite_SetupDeathCry((EnTite*)thisx);
+}
+
 void EnTite_Update(Actor* thisx, PlayState* play) {
     EnTite* this = (EnTite*)thisx;
+
+    if (EnemySync_TektiteBeforeUpdate(thisx, play)) {
+        thisx->focus.pos = thisx->world.pos;
+        thisx->focus.pos.y += 20.0f;
+        CollisionCheck_SetAC(play, &play->colChkCtx, &this->collider.base);
+        CollisionCheck_SetOC(play, &play->colChkCtx, &this->collider.base);
+        return;
+    }
+
     char pad[0x4];
     CollisionPoly* floorPoly;
     WaterBox* waterBox;
@@ -957,6 +986,7 @@ void EnTite_Update(Actor* thisx, PlayState* play) {
 
     CollisionCheck_SetAC(play, &play->colChkCtx, &this->collider.base);
     CollisionCheck_SetOC(play, &play->colChkCtx, &this->collider.base);
+    EnemySync_TektiteAfterUpdate(thisx, play);
 }
 
 void EnTite_PostLimbDraw(PlayState* play, s32 limbIndex, Gfx** limbDList, Vec3s* rot, void* thisx) {

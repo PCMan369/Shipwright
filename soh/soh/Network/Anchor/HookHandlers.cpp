@@ -2,6 +2,7 @@
 #include "soh/Enhancements/cosmetics/cosmeticsTypes.h"
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/frame_interpolation.h"
+#include "soh/Network/Anchor/EnemySyncManager.h"
 
 extern "C" {
 #include "variables.h"
@@ -63,6 +64,7 @@ void Anchor::RegisterHooks() {
         if (IsSaveLoaded()) {
             RefreshClientActors();
         }
+        EnemySyncManager::Instance().OnSceneSpawnActors();
     });
 
     COND_HOOK(OnPresentFileSelect, isConnected, [&]() { SendPacket_UpdateClientState(); });
@@ -98,7 +100,16 @@ void Anchor::RegisterHooks() {
         SendPacket_PlayerUpdate();
     });
 
-    COND_HOOK(OnGameFrameUpdate, isConnected, [&]() { ProcessIncomingPacketQueue(); });
+    COND_HOOK(OnGameFrameUpdate, isConnected, [&]() {
+        ProcessIncomingPacketQueue();
+        EnemySyncManager::Instance().Update(gPlayState);
+    });
+
+    COND_HOOK(OnActorKill, isConnected,
+              [&](void* refActor) { EnemySyncManager::Instance().OnActorKill(static_cast<Actor*>(refActor)); });
+
+    COND_HOOK(OnActorDestroy, isConnected,
+              [&](void* refActor) { EnemySyncManager::Instance().OnActorDestroy(static_cast<Actor*>(refActor)); });
 
     COND_HOOK(OnPlayerSfx, isConnected, [&](u16 sfxId) { SendPacket_PlayerSfx(sfxId); });
     COND_HOOK(OnOcarinaNote, isConnected,

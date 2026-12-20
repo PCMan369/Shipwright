@@ -423,18 +423,35 @@ void EnemySyncManager::ApplyTektiteState(Entry& entry) {
     }
 }
 
-void EnemySyncManager::SendStateUpdate(Entry& entry) {
+void EnemySyncManager::SendStateUpdate(Entry& entry, const std::string& ackRequestId, bool damageAccepted) {
     if (Anchor::Instance == nullptr || !Anchor::Instance->isConnected || !IsCurrentAuthority()) {
         return;
     }
 
-    ++entry.sequence;
     json state = BuildTektiteState(entry);
-    state["sequence"] = entry.sequence;
+    state.erase("ackRequestId");
+    state.erase("ackAccepted");
+    state["sequence"] = ++entry.sequence;
     state["epoch"] = mAreaEpoch;
     state["defeated"] = entry.defeated;
     state["removed"] = entry.removed;
+    if (!ackRequestId.empty()) {
+        state["ackRequestId"] = ackRequestId;
+        state["ackAccepted"] = damageAccepted;
+    }
     entry.latestState = state;
+
+    bool hasOtherAreaMembers = false;
+    for (const auto& [clientId, client] : Anchor::Instance->clients) {
+        if (clientId != Anchor::Instance->ownClientId && client.online && client.isSaveLoaded &&
+            client.teamId == TeamId() && client.sceneNum == mScene && client.curRoomNum == mRoom) {
+            hasOtherAreaMembers = true;
+            break;
+        }
+    }
+    if (!hasOtherAreaMembers) {
+        return;
+    }
 
     json payload;
     payload["type"] = Anchor::ENEMY_STATE_UPDATE;
@@ -461,6 +478,8 @@ void EnemySyncManager::SendAreaSnapshot(uint32_t targetClientId) {
             entry.defeated = true;
         }
         json state = BuildTektiteState(entry);
+        state.erase("ackRequestId");
+        state.erase("ackAccepted");
         if (!state.empty()) {
             state["epoch"] = mAreaEpoch;
             state["sequence"] = entry.sequence;
@@ -601,10 +620,35 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
     ApplyTektiteState(entry);
 }
 
-void EnemySyncManager::RememberRequest(Entry& entry, const std::string& requestId) {
-    // This first slice tracks a single enemy per area, so keeping its request IDs
-    // for the whole session is cheap and prevents an old retry from being applied twice.
-    entry.seenRequests.insert(requestId);
+void EnemySyncManager::RememberRequest(Entry& entry, const std::string& requestId, bool accepted) {
+    // This first slice tracks one enemy per area; retain outcomes so retries can
+    // receive the same acknowledgement without applying damage a second time.
+    entry.seenRequests[requestId] = accepted;
+}
+
+void EnemySyncManager::RetryPendingDamageRequests(Entry& entry, uint32_t currentFrame) {
+    if (Anchor::Instance == nullptr || !Anchor::Instance->isConnected) {
+        return;
+    }
+
+    for (auto it = entry.pendingRequests.begin(); it != entry.pendingRequests.end();) {
+        PendingDamageRequest& pending = it->second;
+        if (currentFrame - pending.lastSentFrame < 20) {
+            ++it;
+            continue;
+        }
+
+        if (pending.attempts >= 4) {
+            SPDLOG_WARN("[Anchor] Enemy hit request {} timed out without acknowledgement", it->first);
+            it = entry.pendingRequests.erase(it);
+            continue;
+        }
+
+        Anchor::Instance->SendJsonToRemote(pending.payload);
+        pending.lastSentFrame = currentFrame;
+        ++pending.attempts;
+        ++it;
+    }
 }
 
 void EnemySyncManager::HandleDamageRequest(const json& payload) {
@@ -622,28 +666,39 @@ void EnemySyncManager::HandleDamageRequest(const json& payload) {
     const std::string entityId = payload.value("entityId", std::string());
     const std::string requestId = payload.value("requestId", std::string());
     auto it = mEntries.find(entityId);
-    if (it == mEntries.end() || it->second.actor == nullptr || requestId.empty()) {
+    if (it == mEntries.end() || requestId.empty()) {
         return;
     }
 
     Entry& entry = it->second;
-    if (entry.defeated || entry.removed || entry.epoch != mAreaEpoch || entry.seenRequests.contains(requestId)) {
+    auto previous = entry.seenRequests.find(requestId);
+    if (previous != entry.seenRequests.end()) {
+        SendStateUpdate(entry, requestId, previous->second);
+        return;
+    }
+
+    if (entry.defeated || entry.removed || entry.epoch != mAreaEpoch || entry.actor == nullptr) {
+        RememberRequest(entry, requestId, false);
+        SendStateUpdate(entry, requestId, false);
         return;
     }
 
     const int damage = payload.value("damage", 0);
     const int effect = payload.value("damageEffect", -1);
     if (damage < 0 || damage > 8 || effect < 0 || effect > 255) {
+        RememberRequest(entry, requestId, false);
+        SendStateUpdate(entry, requestId, false);
         return;
     }
 
-    RememberRequest(entry, requestId);
-    EnTite_ApplyNetworkDamage(entry.actor, gPlayState, static_cast<int16_t>(damage), static_cast<uint8_t>(effect));
+    const bool accepted =
+        EnTite_ApplyNetworkDamage(entry.actor, gPlayState, static_cast<int16_t>(damage), static_cast<uint8_t>(effect));
+    RememberRequest(entry, requestId, accepted);
 
-    if (entry.actor->colChkInfo.health == 0) {
+    if (accepted && entry.actor->colChkInfo.health == 0) {
         entry.defeated = true;
     }
-    SendStateUpdate(entry);
+    SendStateUpdate(entry, requestId, accepted);
 }
 
 void EnemySyncManager::HandlePacket(const std::string& type, const json& payload) {
@@ -667,10 +722,13 @@ void EnemySyncManager::HandlePacket(const std::string& type, const json& payload
 }
 
 void EnemySyncManager::SendDamageRequest(Entry& entry, Actor* actor) {
-    if (Anchor::Instance == nullptr || !Anchor::Instance->isConnected || entry.epoch == 0) {
+    if (Anchor::Instance == nullptr || !Anchor::Instance->isConnected || entry.epoch == 0 ||
+        entry.pendingRequests.size() >= 4) {
         return;
     }
 
+    const std::string requestId = std::to_string(Anchor::Instance->ownClientId) + ":" +
+                                  std::to_string(++mNextRequestId);
     json payload;
     payload["type"] = Anchor::ENEMY_DAMAGE_REQUEST;
     payload["targetTeamId"] = TeamId();
@@ -678,11 +736,16 @@ void EnemySyncManager::SendDamageRequest(Entry& entry, Actor* actor) {
     payload["room"] = mRoom;
     payload["epoch"] = entry.epoch;
     payload["entityId"] = entry.entityId;
-    payload["requestId"] = std::to_string(Anchor::Instance->ownClientId) + ":" +
-                           std::to_string(++mNextRequestId);
+    payload["requestId"] = requestId;
     payload["damage"] = actor->colChkInfo.damage;
     payload["damageEffect"] = actor->colChkInfo.damageEffect;
     payload["quiet"] = true;
+
+    PendingDamageRequest pending;
+    pending.payload = payload;
+    pending.lastSentFrame = gPlayState != nullptr ? gPlayState->gameplayFrames : 0;
+    pending.attempts = 1;
+    entry.pendingRequests.emplace(requestId, std::move(pending));
     Anchor::Instance->SendJsonToRemote(payload);
 }
 
@@ -719,6 +782,7 @@ bool EnemySyncManager::BeforeTektiteUpdate(Actor* actor, PlayState* play) {
         }
         tektite->collider.base.acFlags &= ~AC_HIT;
         actor->colChkInfo.damage = 0;
+        actor->colChkInfo.damageEffect = 0;
     }
 
     if (entry.removed && !entry.localDeathStarted) {

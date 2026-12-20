@@ -890,16 +890,25 @@ void EnTite_CheckDamage(Actor* thisx, PlayState* play) {
     }
 }
 
-void EnTite_ApplyNetworkDamage(Actor* thisx, PlayState* play, int16_t damage, uint8_t damageEffect) {
+bool EnTite_ApplyNetworkDamage(Actor* thisx, PlayState* play, int16_t damage, uint8_t damageEffect) {
+    if (thisx == NULL || play == NULL || thisx->colChkInfo.health == 0) {
+        return false;
+    }
+
     EnTite* this = (EnTite*)thisx;
-    if (thisx == NULL || play == NULL || thisx->colChkInfo.health == 0 || this->action < TEKTITE_IDLE) {
-        return;
+    if (this->action < TEKTITE_IDLE) {
+        return false;
     }
 
     thisx->colChkInfo.damage = damage;
     thisx->colChkInfo.damageEffect = damageEffect;
     this->collider.base.acFlags |= AC_HIT;
     EnTite_CheckDamage(thisx, play);
+
+    // Network-applied hits are handled outside the normal collision reset point.
+    thisx->colChkInfo.damage = 0;
+    thisx->colChkInfo.damageEffect = 0;
+    return true;
 }
 
 void EnTite_TriggerNetworkDeath(Actor* thisx) {

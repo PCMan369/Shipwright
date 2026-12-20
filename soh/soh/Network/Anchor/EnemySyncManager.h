@@ -28,6 +28,12 @@ class EnemySyncManager {
     void AfterTektiteUpdate(Actor* actor, PlayState* play);
 
   private:
+    struct PendingDamageRequest {
+        nlohmann::json payload;
+        uint32_t lastSentFrame = 0;
+        uint8_t attempts = 0;
+    };
+
     struct Entry {
         Actor* actor = nullptr;
         std::string entityId;
@@ -37,7 +43,8 @@ class EnemySyncManager {
         bool removed = false;
         bool localDeathStarted = false;
         nlohmann::json latestState;
-        std::unordered_set<std::string> seenRequests;
+        std::unordered_map<std::string, bool> seenRequests;
+        std::unordered_map<std::string, PendingDamageRequest> pendingRequests;
     };
 
     EnemySyncManager() = default;
@@ -49,13 +56,13 @@ class EnemySyncManager {
     bool IsCurrentAuthority() const;
     void RequestAreaSnapshot();
     void SendAreaSnapshot(uint32_t targetClientId);
-    void SendStateUpdate(Entry& entry);
+    void SendStateUpdate(Entry& entry, const std::string& ackRequestId = {}, bool damageAccepted = true);
     nlohmann::json BuildTektiteState(const Entry& entry) const;
     void ApplyTektiteState(Entry& entry);
     void ApplySnapshot(const nlohmann::json& payload);
     void ApplyUpdate(const nlohmann::json& payload);
     void HandleDamageRequest(const nlohmann::json& payload);
-    void RememberRequest(Entry& entry, const std::string& requestId);
+    void RememberRequest(Entry& entry, const std::string& requestId, bool accepted);
     void RetryPendingDamageRequests(Entry& entry, uint32_t currentFrame);
     void SendDamageRequest(Entry& entry, Actor* actor);
     std::string TeamId() const;

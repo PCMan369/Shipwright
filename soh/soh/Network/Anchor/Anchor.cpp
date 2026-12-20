@@ -93,16 +93,6 @@ void Anchor::OnIncomingJson(nlohmann::json payload) {
 
     std::string packetType = payload["type"].get<std::string>();
 
-    // Ignore packets from mismatched clients, except for ALL_CLIENT_STATE, UPDATE_CLIENT_STATE, and PLAYER_UPDATE
-    if (packetType != ALL_CLIENT_STATE && packetType != UPDATE_CLIENT_STATE && packetType != PLAYER_UPDATE) {
-        if (payload.contains("clientId")) {
-            uint32_t clientId = payload["clientId"].get<uint32_t>();
-            if (clients.contains(clientId) && clients[clientId].clientVersion != clientVersion) {
-                return;
-            }
-        }
-    }
-
     // Queue all packets to be processed on the game thread
     std::lock_guard<std::mutex> lock(incomingPacketQueueMutex);
     incomingPacketQueue.push(payload);
@@ -122,6 +112,18 @@ void Anchor::ProcessIncomingPacketQueue() {
         packetsToProcess.pop();
 
         std::string packetType = payload["type"].get<std::string>();
+
+        // Client compatibility must be checked on the game thread because the clients map
+        // is updated by packet handlers on this thread.
+        if (packetType != ALL_CLIENT_STATE && packetType != UPDATE_CLIENT_STATE && packetType != PLAYER_UPDATE) {
+            if (payload.contains("clientId")) {
+                uint32_t clientId = payload["clientId"].get<uint32_t>();
+                auto clientIt = clients.find(clientId);
+                if (clientIt != clients.end() && clientIt->second.clientVersion != clientVersion) {
+                    continue;
+                }
+            }
+        }
 
         isProcessingIncomingPacket = true;
 

@@ -37,6 +37,8 @@
 #include "../../save_codec/AtomicSaveFile.h"
 #include "../../save_codec/SaveWriteGate.h"
 #include "../../save_codec/StagedLoad.h"
+#include "../../save_codec/SaveBlockCache.h"
+#include "../../save_codec/SaveFileStorage.h"
 
 extern "C" {
 #include "z64.h"
@@ -50,7 +52,6 @@ using namespace std::string_literals;
 
 namespace {
 std::filesystem::path SaveSidecarPath(const std::filesystem::path& mainPath, const char* suffix);
-bool RemoveSaveSidecars(const std::filesystem::path& mainPath);
 }
 
 #if defined(__WIIU__) || defined(__SWITCH__)
@@ -592,7 +593,7 @@ void SaveManager::Init() {
     // these three known sidecars; timestamped quarantine .bak evidence is deliberately untouched.
     for (int fileNum = 0; fileNum < MaxFiles; ++fileNum) {
         const std::filesystem::path mainPath = GetFileName(fileNum);
-        if (!std::filesystem::exists(mainPath)) RemoveSaveSidecars(mainPath);
+        if (!std::filesystem::exists(mainPath)) ootsplit::RemoveSaveSidecars(mainPath);
     }
 
     // If there is a lingering unversioned save, convert it
@@ -1483,28 +1484,6 @@ bool SaveContextRandomizerInf(const SaveContext& saveContext, RandomizerInf flag
     return (saveContext.ship.randomizerInf[flag >> 4] & (1 << (flag & 0xF))) != 0;
 }
 
-bool ExistingFileIsSupportedVanillaForMigration(const nlohmann::json& legacyBlock) {
-    // An absent main file is represented by the empty in-memory block when a new slot is first saved.
-    // New slots are intentionally created in legacy form and may migrate at that first full save.
-    if (legacyBlock.empty()) return true;
-    auto fileType = legacyBlock.find("fileType");
-    if (fileType != legacyBlock.end()) {
-        return (fileType->is_number_integer() || fileType->is_number_unsigned()) && *fileType == FILE_TYPE_SAVE_VANILLA;
-    }
-
-    // An absent fileType is ambiguous for older files. Unlike the startup UI's legacy fallback,
-    // migration must be conservative: any non-empty Randomizer/speedrun payload is excluded rather
-    // than guessed to be vanilla (including old formats whose signature is incomplete).
-    try {
-        const auto& sections = legacyBlock.at("sections");
-        if (sections.contains("randomizer") && !sections.at("randomizer").at("data").empty()) return false;
-        if (sections.contains("speedrun") && !sections.at("speedrun").at("data").empty()) return false;
-    } catch (const std::exception&) {
-        return false;
-    }
-    return true;
-}
-
 std::string GeneratePlayerId() {
     static constexpr char kHex[] = "0123456789abcdef";
     std::random_device random;
@@ -1519,150 +1498,74 @@ std::filesystem::path SaveSidecarPath(const std::filesystem::path& mainPath, con
     return sidecar;
 }
 
-bool RemoveSaveSidecars(const std::filesystem::path& mainPath) {
-    bool allRemoved = true;
-    for (const char* suffix : {".temp", ".prev", ".pre-split.bak", ".pre-split.bak.temp"}) {
-        std::error_code error;
-        std::filesystem::remove(SaveSidecarPath(mainPath, suffix), error);
-        if (error) {
-            allRemoved = false;
-            SPDLOG_WARN("Could not remove save sidecar {}: {}", SaveSidecarPath(mainPath, suffix).string(), error.message());
-        }
-    }
-    return allRemoved;
-}
-
-// Atomic byte read-back is necessary but the game-level commit is not COMMITTED until the file
-// also reparses, classifies as the expected container type, and retains the expected split identity.
-ootsplit::CommitResult WriteVerifiedSaveFileAtomically(const std::filesystem::path& path, const std::string& contents,
-                                                       bool expectedSplitFormat) {
-    const ootsplit::SlotClass requiredClass =
-        expectedSplitFormat ? ootsplit::SlotClass::Split : ootsplit::SlotClass::Legacy;
-    nlohmann::json expected;
-    std::string expectedCampaignId;
-    std::string expectedPlayerId;
-
-    // Validate the complete candidate before replacing the current save. A malformed snapshot must
-    // be NOT_COMMITTED; discovering it only after rename would leave the old save replaced.
-    try {
-        expected = nlohmann::json::parse(contents);
-        const ootsplit::SlotClassification candidateClass = ootsplit::ClassifySlot(expected);
-        if (candidateClass.cls != requiredClass) {
-            return {ootsplit::CommitOutcome::NOT_COMMITTED,
-                    "refusing to replace save with an invalid " +
-                        std::string(expectedSplitFormat ? "split" : "legacy") + " candidate: " +
-                        candidateClass.reason};
-        }
-
-        if (expectedSplitFormat) {
-            expectedCampaignId =
-                expected.at("sections").at("world").at("data").at("campaign").at("id").get<std::string>();
-            expectedPlayerId = expected.at("sections").at("player").at("data").at("playerId").get<std::string>();
-        }
-    } catch (const std::exception& e) {
-        return {ootsplit::CommitOutcome::NOT_COMMITTED, "refusing to replace save with an invalid candidate: " +
-                                                           std::string(e.what())};
-    }
-
-    const ootsplit::CommitResult writeResult = ootsplit::WriteFileAtomically(path, contents);
-    if (writeResult.outcome != ootsplit::CommitOutcome::COMMITTED) return writeResult;
-
-    auto indeterminate = [](const std::string& detail) {
-        return ootsplit::CommitResult{ootsplit::CommitOutcome::INDETERMINATE,
-                                      "replacement occurred; post-write save verification failed: " + detail};
-    };
-
-    try {
-        std::ifstream input(path, std::ios::binary);
-        if (!input) return indeterminate("could not reopen the replaced save");
-        const std::string readBackBytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-        if (input.bad()) return indeterminate("could not read the replaced save");
-
-        const nlohmann::json readBack = nlohmann::json::parse(readBackBytes);
-        if (ootsplit::CanonicalBytes(expected) != ootsplit::CanonicalBytes(readBack)) {
-            return indeterminate("reparsed JSON does not match the requested snapshot");
-        }
-
-        const ootsplit::SlotClassification readBackClass = ootsplit::ClassifySlot(readBack);
-        if (readBackClass.cls != requiredClass) {
-            return indeterminate("replaced save did not classify as the expected " +
-                                 std::string(expectedSplitFormat ? "split" : "legacy") + " container");
-        }
-
-        if (expectedSplitFormat) {
-            const auto& readBackCampaignId = readBack.at("sections").at("world").at("data").at("campaign").at("id");
-            const auto& readBackPlayerId = readBack.at("sections").at("player").at("data").at("playerId");
-            if (expectedCampaignId != readBackCampaignId || expectedPlayerId != readBackPlayerId) {
-                return indeterminate("replaced save campaign.id or playerId does not match the requested identity");
-            }
-        }
-    } catch (const std::exception& e) {
-        return indeterminate(e.what());
-    }
-
-    return writeResult;
-}
-
 }  // namespace
 
 void SaveManager::EnsureSaveBlockForSlot(int fileNum) {
-    if (saveBlockFileNum == fileNum) return;
-
-    saveBlock = nlohmann::json::object();
-    const std::filesystem::path fileName = GetFileName(fileNum);
-    if (std::filesystem::exists(fileName)) {
-        std::ifstream input(fileName);
-        if (!input) throw std::runtime_error("could not open existing save file");
-        input >> saveBlock;
-        ootsplit::SlotClassification classification = ootsplit::ClassifySlot(saveBlock);
-        if (classification.cls != ootsplit::SlotClass::Legacy) {
-            fileMetaInfo[fileNum].splitFormat = classification.splitForm;
-            throw std::runtime_error("existing save is not a supported legacy container");
+    ootsplit::EnsureCachedSaveBlockForSlot(fileNum, saveBlockFileNum, saveBlock, [&](int requestedFileNum) {
+        nlohmann::json candidate = nlohmann::json::object();
+        const std::filesystem::path fileName = GetFileName(requestedFileNum);
+        if (std::filesystem::exists(fileName)) {
+            std::ifstream input(fileName);
+            if (!input) throw std::runtime_error("could not open existing save file");
+            input >> candidate;
+            if (input.bad()) throw std::runtime_error("could not read existing save file");
+            const ootsplit::SlotClassification classification = ootsplit::ClassifySlot(candidate);
+            if (classification.cls != ootsplit::SlotClass::Legacy) {
+                fileMetaInfo[requestedFileNum].splitFormat = classification.splitForm;
+                throw std::runtime_error("existing save is not a supported legacy container");
+            }
         }
-    }
-    saveBlockFileNum = fileNum;
+        return candidate;
+    });
 }
 
 void SaveManager::BuildSaveBlock(int fileNum, int sectionID, const SaveContext& saveContext, int fileType) {
     EnsureSaveBlockForSlot(fileNum);
-    saveBlock["version"] = 1;
-    saveBlock["fileType"] = fileType;
+    try {
+        ootsplit::MutateSaveBlockTransactionally(saveBlock, [&] {
+            saveBlock["version"] = 1;
+            saveBlock["fileType"] = fileType;
 
-    if (sectionID == SECTION_ID_BASE) {
-        for (auto& sectionHandlerPair : sectionSaveHandlers) {
-            auto& saveFuncInfo = sectionHandlerPair.second;
-            if (!saveFuncInfo.saveWithBase ||
-                (saveFuncInfo.name == "randomizer" && fileType != FILE_TYPE_SAVE_RANDO) ||
-                (saveFuncInfo.name == "speedrun" && fileType != FILE_TYPE_SAVE_SPEEDRUN)) {
-                continue;
+            if (sectionID == SECTION_ID_BASE) {
+                for (auto& sectionHandlerPair : sectionSaveHandlers) {
+                    auto& saveFuncInfo = sectionHandlerPair.second;
+                    if (!saveFuncInfo.saveWithBase ||
+                        (saveFuncInfo.name == "randomizer" && fileType != FILE_TYPE_SAVE_RANDO) ||
+                        (saveFuncInfo.name == "speedrun" && fileType != FILE_TYPE_SAVE_SPEEDRUN)) {
+                        continue;
+                    }
+                    nlohmann::json& sectionBlock = saveBlock["sections"][saveFuncInfo.name];
+                    sectionBlock["version"] = saveFuncInfo.version;
+                    currentJsonContext = &sectionBlock["data"];
+                    saveFuncInfo.func(saveContext, sectionID, true);
+                }
+            } else {
+                auto handlerIt = sectionSaveHandlers.find(sectionID);
+                if (handlerIt == sectionSaveHandlers.end()) {
+                    throw std::runtime_error("SaveSection: requested section handler is missing");
+                }
+                SaveFuncInfo info = handlerIt->second;
+                std::string sectionName = info.name;
+                int sectionVersion = info.version;
+                if (info.parentSection != SECTION_PARENT_NONE && info.parentSection < sectionIndex) {
+                    auto parentIt = sectionSaveHandlers.find(info.parentSection);
+                    if (parentIt == sectionSaveHandlers.end()) {
+                        throw std::runtime_error("SaveSection: parent section handler is missing");
+                    }
+                    sectionName = parentIt->second.name;
+                    sectionVersion = parentIt->second.version;
+                }
+                nlohmann::json& sectionBlock = saveBlock["sections"][sectionName];
+                sectionBlock["version"] = sectionVersion;
+                currentJsonContext = &sectionBlock["data"];
+                info.func(saveContext, sectionID, false);
             }
-            nlohmann::json& sectionBlock = saveBlock["sections"][saveFuncInfo.name];
-            sectionBlock["version"] = saveFuncInfo.version;
-            currentJsonContext = &sectionBlock["data"];
-            saveFuncInfo.func(saveContext, sectionID, true);
-        }
-    } else {
-        auto handlerIt = sectionSaveHandlers.find(sectionID);
-        if (handlerIt == sectionSaveHandlers.end()) {
-            throw std::runtime_error("SaveSection: requested section handler is missing");
-        }
-        SaveFuncInfo info = handlerIt->second;
-        std::string sectionName = info.name;
-        int sectionVersion = info.version;
-        if (info.parentSection != SECTION_PARENT_NONE && info.parentSection < sectionIndex) {
-            auto parentIt = sectionSaveHandlers.find(info.parentSection);
-            if (parentIt == sectionSaveHandlers.end()) {
-                throw std::runtime_error("SaveSection: parent section handler is missing");
-            }
-            sectionName = parentIt->second.name;
-            sectionVersion = parentIt->second.version;
-        }
-        nlohmann::json& sectionBlock = saveBlock["sections"][sectionName];
-        sectionBlock["version"] = sectionVersion;
-        currentJsonContext = &sectionBlock["data"];
-        info.func(saveContext, sectionID, false);
+            currentJsonContext = nullptr;
+        });
+    } catch (...) {
+        currentJsonContext = nullptr;
+        throw;
     }
-    currentJsonContext = nullptr;
 }
 
 SaveManager::SaveMetadataInput SaveManager::CaptureSaveMetadata(const SaveContext& saveContext,
@@ -1735,77 +1638,46 @@ bool SaveManager::TryPrepareLegacyMigration(int fileNum, const SaveContext& save
     (void)existingFileIsSupportedVanilla;
     (void)serialized;
     return false;
-#endif
-    if (fileNum < 0 || fileNum >= MaxFiles || fileType != FILE_TYPE_SAVE_VANILLA || !existingFileIsSupportedVanilla ||
+#else
+    if (fileNum < 0 || fileNum >= MaxFiles || fileType != FILE_TYPE_SAVE_VANILLA ||
+        !existingFileIsSupportedVanilla ||
         CVarGetInteger(CVAR_DEVELOPER_TOOLS("SplitSaveMigration"), 0) == 0) {
         return false;
     }
 
-    const std::string legacyBytes = saveBlock.dump(1);
-    const nlohmann::json legacySnapshot = saveBlock;
-    const std::filesystem::path backupPath = SaveSidecarPath(GetFileName(fileNum), ".pre-split.bak");
+    ootsplit::SplitParams params;
+    params.campaign_id = GeneratePlayerId();
+    params.player_id = GeneratePlayerId();
+    params.skulltula_mode = "individual";
+    params.quest = (saveContext.ship.quest.id == QUEST_MASTER) ? "mq" : "vanilla";
+    const auto now = static_cast<int64_t>(GetUnixTimestamp());
+    params.updated_at = now;
+    params.created_at = now;
     try {
-        if (std::filesystem::exists(backupPath)) {
-            std::ifstream backupInput(backupPath, std::ios::binary);
-            if (!backupInput) throw std::runtime_error("existing pre-split backup cannot be opened");
-            const std::string backupBytes((std::istreambuf_iterator<char>(backupInput)), std::istreambuf_iterator<char>());
-            if (backupInput.bad()) throw std::runtime_error("existing pre-split backup cannot be read");
-            const nlohmann::json backupJson = nlohmann::json::parse(backupBytes);
-            if (ootsplit::CanonicalBytes(backupJson) != ootsplit::CanonicalBytes(legacySnapshot)) {
-                throw std::runtime_error("existing pre-split backup does not match this legacy snapshot; it was not overwritten");
+        const auto& sections = saveBlock.at("sections");
+        if (sections.contains("sohStats")) {
+            const auto& stats = sections.at("sohStats").at("data");
+            auto created = stats.find("fileCreatedAt");
+            if (created != stats.end() && (created->is_number_integer() || created->is_number_unsigned())) {
+                const int64_t savedCreationTime = created->get<int64_t>();
+                if (savedCreationTime > 0) params.created_at = savedCreationTime;
             }
-        } else {
-            const ootsplit::CommitResult backupResult = ootsplit::WriteFileAtomically(backupPath, legacyBytes);
-            if (backupResult.outcome != ootsplit::CommitOutcome::COMMITTED) {
-                throw std::runtime_error("pre-split backup was not confirmed committed: " + backupResult.detail);
-            }
-            std::ifstream backupInput(backupPath, std::ios::binary);
-            if (!backupInput) throw std::runtime_error("pre-split backup read-back failed");
-            const std::string backupBytes((std::istreambuf_iterator<char>(backupInput)), std::istreambuf_iterator<char>());
-            if (backupInput.bad() || backupBytes != legacyBytes) {
-                throw std::runtime_error("pre-split backup byte verification failed");
-            }
-            const nlohmann::json backupJson = nlohmann::json::parse(backupBytes);
-            if (ootsplit::CanonicalBytes(backupJson) != ootsplit::CanonicalBytes(legacySnapshot)) {
-                throw std::runtime_error("pre-split backup JSON verification failed");
-            }
-            if (backupCreated != nullptr) *backupCreated = true;
         }
-
-        ootsplit::SplitParams params;
-        params.campaign_id = GeneratePlayerId();
-        params.player_id = GeneratePlayerId();
-        params.skulltula_mode = "individual";
-        params.quest = (saveContext.ship.quest.id == QUEST_MASTER) ? "mq" : "vanilla";
-        const auto now = static_cast<int64_t>(GetUnixTimestamp());
-        params.updated_at = now;
+    } catch (const std::exception&) {
+        // The approved A3 fallback is the current Unix-millisecond timestamp.
         params.created_at = now;
-        try {
-            const auto& sections = legacySnapshot.at("sections");
-            if (sections.contains("sohStats")) {
-                const auto& stats = sections.at("sohStats").at("data");
-                auto created = stats.find("fileCreatedAt");
-                if (created != stats.end() && (created->is_number_integer() || created->is_number_unsigned())) {
-                    const int64_t savedCreationTime = created->get<int64_t>();
-                    if (savedCreationTime > 0) params.created_at = savedCreationTime;
-                }
-            }
-        } catch (const std::exception&) {
-            // The approved A3 fallback is the current Unix-millisecond timestamp.
-            params.created_at = now;
-        }
+    }
 
-        const nlohmann::json split = ootsplit::SplitRfc(legacySnapshot, ootsplit::MaskTable::V1(), params);
-        const nlohmann::json recombined = ootsplit::RecombineRfc(split, ootsplit::MaskTable::V1());
-        if (ootsplit::CanonicalBytes(recombined) != ootsplit::CanonicalBytes(legacySnapshot)) {
-            throw std::runtime_error("split/recombine parity check failed");
-        }
-        serialized = split.dump(1);
-        return true;
-    } catch (const std::exception& e) {
-        SPDLOG_WARN("Split-save migration skipped for slot {}: {}", fileNum, e.what());
+    const ootsplit::MigrationPreparation preparation =
+        ootsplit::PrepareLegacyMigration(GetFileName(fileNum), saveBlock, params, true);
+    if (!preparation.prepared) {
+        SPDLOG_WARN("Split-save migration skipped for slot {}: {}", fileNum, preparation.detail);
         return false;
     }
+    serialized = preparation.serialized;
+    if (backupCreated != nullptr) *backupCreated = preparation.backupCreated;
+    return true;
+#endif
 }
 
 void SaveManager::QueueOnSaveFileHook(int fileNum, int sectionID) {
@@ -1857,10 +1729,10 @@ void SaveManager::SaveFileThreaded(const SaveRequest& request) {
             // split migration (including the first save of a new slot) leaves a valid main save.
             // Only after that commit succeeds do we atomically replace it with the split candidate.
             const ootsplit::CommitResult legacyResult =
-                WriteVerifiedSaveFileAtomically(mainPath, request.legacySerialized, false);
+                ootsplit::WriteVerifiedSaveFileAtomically(mainPath, request.legacySerialized, false);
             if (legacyResult.outcome == ootsplit::CommitOutcome::COMMITTED) {
                 const ootsplit::CommitResult splitResult =
-                    WriteVerifiedSaveFileAtomically(mainPath, request.serialized, true);
+                    ootsplit::WriteVerifiedSaveFileAtomically(mainPath, request.serialized, true);
                 if (splitResult.outcome == ootsplit::CommitOutcome::NOT_COMMITTED) {
                     // The latest legacy snapshot is already committed and remains usable.
                     result = {ootsplit::CommitOutcome::COMMITTED,
@@ -1874,7 +1746,7 @@ void SaveManager::SaveFileThreaded(const SaveRequest& request) {
                 result = legacyResult;
             }
         } else {
-            result = WriteVerifiedSaveFileAtomically(mainPath, request.serialized, false);
+            result = ootsplit::WriteVerifiedSaveFileAtomically(mainPath, request.serialized, false);
         }
         if (result.outcome == ootsplit::CommitOutcome::NOT_COMMITTED && request.migrationBackupCreated) {
             // A newly created slot never got a main save; remove only the backup created by this request.
@@ -1955,7 +1827,7 @@ void SaveManager::SaveSection(int fileNum, int sectionID, bool threaded) {
             }
             try {
                 EnsureSaveBlockForSlot(fileNum);
-                const bool existingFileIsSupportedVanilla = ExistingFileIsSupportedVanillaForMigration(saveBlock);
+                const bool existingFileIsSupportedVanilla = ootsplit::IsSupportedVanillaLegacyForMigration(saveBlock);
                 const int fileType = SaveFileTypeFromContext(*saveContext);
                 BuildSaveBlock(fileNum, sectionID, *saveContext, fileType);
                 SaveRequest request;
@@ -2144,7 +2016,7 @@ ootsplit::CommitResult SaveManager::CommitSnapshotSync(int fileNum, int sectionI
         try {
             auto saveContext = std::make_shared<SaveContext>(gSaveContext);
             EnsureSaveBlockForSlot(fileNum);
-            const bool existingFileIsSupportedVanilla = ExistingFileIsSupportedVanillaForMigration(saveBlock);
+            const bool existingFileIsSupportedVanilla = ootsplit::IsSupportedVanillaLegacyForMigration(saveBlock);
             const int fileType = SaveFileTypeFromContext(*saveContext);
             BuildSaveBlock(fileNum, sectionID, *saveContext, fileType);
             SaveMetadataInput metadata = CaptureSaveMetadata(*saveContext, saveBlock);
@@ -2164,9 +2036,9 @@ ootsplit::CommitResult SaveManager::CommitSnapshotSync(int fileNum, int sectionI
             const std::filesystem::path mainPath = GetFileName(fileNum);
             if (migrationCandidate) {
                 const ootsplit::CommitResult legacyResult =
-                    WriteVerifiedSaveFileAtomically(mainPath, legacySerialized, false);
+                    ootsplit::WriteVerifiedSaveFileAtomically(mainPath, legacySerialized, false);
                 if (legacyResult.outcome == ootsplit::CommitOutcome::COMMITTED) {
-                    const ootsplit::CommitResult splitResult = WriteVerifiedSaveFileAtomically(mainPath, serialized, true);
+                    const ootsplit::CommitResult splitResult = ootsplit::WriteVerifiedSaveFileAtomically(mainPath, serialized, true);
                     if (splitResult.outcome == ootsplit::CommitOutcome::NOT_COMMITTED) {
                         // Keep the current save in its valid legacy representation if conversion fails.
                         result = {ootsplit::CommitOutcome::COMMITTED,
@@ -2180,7 +2052,7 @@ ootsplit::CommitResult SaveManager::CommitSnapshotSync(int fileNum, int sectionI
                     result = legacyResult;
                 }
             } else {
-                result = WriteVerifiedSaveFileAtomically(mainPath, serialized, false);
+                result = ootsplit::WriteVerifiedSaveFileAtomically(mainPath, serialized, false);
             }
             if (result.outcome == ootsplit::CommitOutcome::NOT_COMMITTED && migrationBackupCreated) {
                 std::error_code existsError;
@@ -3313,7 +3185,7 @@ void SaveManager::CopyZeldaFile(int from, int to) {
                 // Preserve the approved legacy-copy behavior (delete destination before a raw copy), but
                 // now also clear the destination's known sidecars. This is intentionally not presented
                 // as an atomic legacy-copy operation.
-                if (!RemoveSaveSidecars(destinationPath)) {
+                if (!ootsplit::RemoveSaveSidecars(destinationPath)) {
                     throw std::runtime_error("could not remove one or more destination sidecars");
                 }
                 std::error_code removeError;
@@ -3359,7 +3231,7 @@ void SaveManager::CopyZeldaFile(int from, int to) {
                 }
                 const std::string candidateBytes = candidate.dump(1);
                 const ootsplit::CommitResult writeResult =
-                    WriteVerifiedSaveFileAtomically(destinationPath, candidateBytes, true);
+                    ootsplit::WriteVerifiedSaveFileAtomically(destinationPath, candidateBytes, true);
                 if (writeResult.outcome == ootsplit::CommitOutcome::NOT_COMMITTED) {
                     throw std::runtime_error("destination replacement did not occur: " + writeResult.detail);
                 }
@@ -3374,7 +3246,7 @@ void SaveManager::CopyZeldaFile(int from, int to) {
                 if (writeResult.outcome == ootsplit::CommitOutcome::COMMITTED) {
                     fileMetaInfo[to] = fileMetaInfo[from];
                     fileMetaInfo[to].splitFormat = true;
-                    if (!RemoveSaveSidecars(destinationPath)) {
+                    if (!ootsplit::RemoveSaveSidecars(destinationPath)) {
                         fileMetaInfo[to].valid = false;
                         fileMetaInfo[to].slotStatus = SAVE_LOAD_DAMAGED;
                         SPDLOG_ERROR("CopyZeldaFile: copied save installed but destination sidecar cleanup failed for slot {}", to);
@@ -3421,7 +3293,7 @@ void SaveManager::DeleteZeldaFile(int fileNum) {
     {
         std::lock_guard<std::mutex> guard(saveMtx);
         const std::filesystem::path mainPath = GetFileName(fileNum);
-        const bool sidecarsRemoved = RemoveSaveSidecars(mainPath);
+        const bool sidecarsRemoved = ootsplit::RemoveSaveSidecars(mainPath);
         std::error_code removeError;
         if (sidecarsRemoved) {
             std::filesystem::remove(mainPath, removeError);

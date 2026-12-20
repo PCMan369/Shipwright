@@ -43,10 +43,23 @@ else()
 endif()
 
 add_executable(save_write_gate_test tests/SaveWriteGateTest.cpp)
+
 target_compile_options(save_write_gate_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 add_library(ootsplit_atomic_save STATIC AtomicSaveFile.cpp)
 target_compile_options(ootsplit_atomic_save PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+if(nlohmann_json_FOUND)
+  add_library(ootsplit_save_file_storage STATIC SaveFileStorage.cpp)
+  target_link_libraries(ootsplit_save_file_storage PUBLIC ootsplit_codec ootsplit_atomic_save)
+  target_compile_options(ootsplit_save_file_storage PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_executable(save_file_storage_test tests/SaveFileStorageTest.cpp)
+  target_link_libraries(save_file_storage_test PRIVATE ootsplit_save_file_storage)
+  target_compile_options(save_file_storage_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  if(OOT_GOLDEN_DIR)
+    add_test(NAME save_file_storage_test COMMAND save_file_storage_test ${OOT_GOLDEN_DIR})
+  endif()
+endif()
 add_executable(atomic_save_file_test tests/AtomicSaveFileTest.cpp)
 target_link_libraries(atomic_save_file_test PRIVATE ootsplit_atomic_save)
 target_compile_options(atomic_save_file_test PRIVATE -Wall -Wextra -Wpedantic -Werror)

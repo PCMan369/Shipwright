@@ -84,6 +84,7 @@ void EnemySyncManager::Reset() {
     mAreaEpoch = 0;
     mAuthorityClientId = 0;
     mSnapshotRequested = false;
+    mSnapshotReceived = false;
     mSnapshotRequestFrame = 0;
 }
 
@@ -109,6 +110,7 @@ void EnemySyncManager::RefreshArea(PlayState* play) {
     mAreaEpoch = 0;
     mAuthorityClientId = 0;
     mSnapshotRequested = false;
+    mSnapshotReceived = false;
     mSnapshotRequestFrame = 0;
 }
 
@@ -252,6 +254,7 @@ void EnemySyncManager::Update(PlayState* play) {
         mAreaEpoch = (static_cast<uint64_t>(Anchor::Instance->ownClientId) << 32) | mEpochCounter;
     } else if (previousAuthority != 0 && previousAuthority != mAuthorityClientId) {
         mSnapshotRequested = false;
+        mSnapshotReceived = false;
         mSnapshotRequestFrame = 0;
     }
 
@@ -260,7 +263,7 @@ void EnemySyncManager::Update(PlayState* play) {
     for (auto& [entityId, entry] : mEntries) {
         if (IsCurrentAuthority()) {
             entry.epoch = mAreaEpoch;
-        } else if (entry.epoch == 0) {
+        } else if (entry.epoch == 0 && !mSnapshotReceived) {
             const uint32_t elapsed = play->gameplayFrames - mSnapshotRequestFrame;
             if (!mSnapshotRequested || elapsed >= 90) {
                 mSnapshotRequested = false;
@@ -469,6 +472,7 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
 
     mAreaEpoch = payload.value("epoch", static_cast<uint64_t>(0));
     mSnapshotRequested = true;
+    mSnapshotReceived = true;
 
     if (!payload.contains("records") || !payload["records"].is_array()) {
         return;
@@ -519,6 +523,7 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
     entry.epoch = mAreaEpoch;
     entry.sequence = sequence;
     entry.latestState = state;
+    mSnapshotReceived = true;
     entry.defeated = state.value("defeated", false);
     entry.removed = state.value("removed", false);
     ApplyTektiteState(entry);
@@ -628,6 +633,14 @@ bool EnemySyncManager::BeforeTektiteUpdate(Actor* actor, PlayState* play) {
 
     Entry& entry = entryIt->second;
     EnTite* tektite = reinterpret_cast<EnTite*>(actor);
+
+    if (entry.epoch == 0 && !mSnapshotReceived) {
+        return true;
+    }
+    if (entry.latestState.is_null() || entry.latestState.empty()) {
+        return false;
+    }
+
     if ((tektite->collider.base.acFlags & AC_HIT) != 0) {
         if (!entry.defeated && !entry.removed && !entry.localDeathStarted && tektite->action >= 6) {
             SendDamageRequest(entry, actor);

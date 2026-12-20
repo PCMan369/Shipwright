@@ -70,6 +70,7 @@ class EnemySyncManager {
     uint64_t mNextRequestId = 0;
     uint32_t mAuthorityClientId = 0;
     bool mSnapshotRequested = false;
+    bool mSnapshotReceived = false;
     uint32_t mSnapshotRequestFrame = 0;
 };
 

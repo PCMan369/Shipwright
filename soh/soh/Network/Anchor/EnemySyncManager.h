@@ -3,6 +3,7 @@
 #ifdef __cplusplus
 
 #include <nlohmann/json.hpp>
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <string>
@@ -19,6 +20,7 @@ class EnemySyncManager {
 
     void Update(PlayState* play);
     void Reset();
+    void RequestReset();
     void OnSceneSpawnActors();
     void HandlePacket(const std::string& type, const nlohmann::json& payload);
     void OnActorKill(Actor* actor);
@@ -72,6 +74,7 @@ class EnemySyncManager {
     bool mSnapshotRequested = false;
     bool mSnapshotReceived = false;
     uint32_t mSnapshotRequestFrame = 0;
+    std::atomic_bool mResetRequested = false;
 };
 
 extern "C" {

@@ -39,7 +39,7 @@ void Anchor::OnConnected() {
 }
 
 void Anchor::OnDisconnected() {
-    EnemySyncManager::Instance().Reset();
+    EnemySyncManager::Instance().RequestReset();
     RegisterHooks();
 }
 

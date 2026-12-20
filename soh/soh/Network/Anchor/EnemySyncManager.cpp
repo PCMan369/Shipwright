@@ -71,6 +71,10 @@ std::string EnemySyncManager::TeamId() const {
 }
 
 
+void EnemySyncManager::RequestReset() {
+    mResetRequested.store(true, std::memory_order_release);
+}
+
 void EnemySyncManager::Reset() {
     for (const auto& [actor, entityId] : mActorToEntity) {
         ObjectExtension::GetInstance().Remove<EnemySyncActorData>(actor);
@@ -86,6 +90,8 @@ void EnemySyncManager::Reset() {
     mSnapshotRequested = false;
     mSnapshotReceived = false;
     mSnapshotRequestFrame = 0;
+    mSnapshotReceived = false;
+    mResetRequested.store(false, std::memory_order_release);
 }
 
 void EnemySyncManager::RefreshArea(PlayState* play) {
@@ -232,6 +238,10 @@ void EnemySyncManager::RequestAreaSnapshot() {
 }
 
 void EnemySyncManager::Update(PlayState* play) {
+    if (mResetRequested.exchange(false, std::memory_order_acq_rel)) {
+        Reset();
+    }
+
     if (play == nullptr || Anchor::Instance == nullptr || !Anchor::Instance->isConnected ||
         !Anchor::Instance->IsSaveLoaded()) {
         return;

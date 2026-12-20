@@ -268,15 +268,15 @@ void EnemySyncManager::Update(PlayState* play) {
 
     RegisterCurrentTektite(play);
 
-    for (auto& [entityId, entry] : mEntries) {
-        if (IsCurrentAuthority()) {
+    if (IsCurrentAuthority()) {
+        for (auto& [entityId, entry] : mEntries) {
             entry.epoch = mAreaEpoch;
-        } else if (entry.epoch == 0 && !mSnapshotReceived) {
-            const uint32_t elapsed = play->gameplayFrames - mSnapshotRequestFrame;
-            if (!mSnapshotRequested || elapsed >= 90) {
-                mSnapshotRequested = false;
-                RequestAreaSnapshot();
-            }
+        }
+    } else if (!mSnapshotReceived) {
+        const uint32_t elapsed = play->gameplayFrames - mSnapshotRequestFrame;
+        if (!mSnapshotRequested || elapsed >= 90) {
+            mSnapshotRequested = false;
+            RequestAreaSnapshot();
         }
     }
 }
@@ -495,6 +495,9 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
         Entry& entry = mEntries[entityId];
         entry.entityId = entityId;
         entry.epoch = mAreaEpoch;
+        if (mSelectedEntityId.empty()) {
+            mSelectedEntityId = entityId;
+        }
         const uint64_t sequence = state.value("sequence", static_cast<uint64_t>(0));
         if (sequence < entry.sequence) {
             continue;

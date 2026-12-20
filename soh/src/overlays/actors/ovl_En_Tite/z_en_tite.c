@@ -55,6 +55,7 @@ typedef enum {
 } EnTiteFlipState;
 
 void EnTite_Init(Actor* thisx, PlayState* play);
+void EnTite_CheckDamage(Actor* thisx, PlayState* play);
 void EnTite_Destroy(Actor* thisx, PlayState* play);
 void EnTite_Update(Actor* thisx, PlayState* play);
 void EnTite_Draw(Actor* thisx, PlayState* play);

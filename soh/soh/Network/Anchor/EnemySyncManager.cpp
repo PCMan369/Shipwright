@@ -70,6 +70,22 @@ std::string EnemySyncManager::TeamId() const {
     return CVarGetString(CVAR_REMOTE_ANCHOR("TeamId"), "default");
 }
 
+
+void EnemySyncManager::Reset() {
+    for (const auto& [actor, entityId] : mActorToEntity) {
+        ObjectExtension::GetInstance().Remove<EnemySyncActorData>(actor);
+    }
+    mEntries.clear();
+    mActorToEntity.clear();
+    mAreaKey.clear();
+    mSelectedEntityId.clear();
+    mScene = -1;
+    mRoom = -1;
+    mAreaEpoch = 0;
+    mAuthorityClientId = 0;
+    mSnapshotRequested = false;
+}
+
 void EnemySyncManager::RefreshArea(PlayState* play) {
     const int16_t scene = play->sceneNum;
     const int8_t room = play->roomCtx.curRoom.num;
@@ -86,6 +102,7 @@ void EnemySyncManager::RefreshArea(PlayState* play) {
     mEntries.clear();
     mActorToEntity.clear();
     mAreaKey = key;
+    mSelectedEntityId.clear();
     mScene = scene;
     mRoom = room;
     mAreaEpoch = 0;
@@ -146,9 +163,16 @@ void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
     while (actor != nullptr) {
         if (IsSupportedTektite(actor, mRoom)) {
             const int16_t index = GetActorListIndex(actor);
-            if (index < selectedIndex) {
+            const std::string candidateId = std::to_string(mScene) + ":" + std::to_string(mRoom) + ":" +
+                                            std::to_string(index) + ":" + std::to_string(actor->id) + ":" +
+                                            std::to_string(actor->params);
+            if ((!mSelectedEntityId.empty() && candidateId == mSelectedEntityId) ||
+                (mSelectedEntityId.empty() && index < selectedIndex)) {
                 selected = actor;
                 selectedIndex = index;
+                if (!mSelectedEntityId.empty()) {
+                    break;
+                }
             }
         }
         actor = actor->next;
@@ -161,6 +185,9 @@ void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
     const std::string entityId = std::to_string(mScene) + ":" + std::to_string(mRoom) + ":" +
                                  std::to_string(selectedIndex) + ":" + std::to_string(selected->id) + ":" +
                                  std::to_string(selected->params);
+    if (mSelectedEntityId.empty()) {
+        mSelectedEntityId = entityId;
+    }
 
     auto [it, inserted] = mEntries.try_emplace(entityId);
     Entry& entry = it->second;
@@ -244,6 +271,15 @@ void EnemySyncManager::OnSceneSpawnActors() {
 json EnemySyncManager::BuildTektiteState(const Entry& entry) const {
     json state;
     if (entry.actor == nullptr) {
+        state = entry.latestState;
+        if (!state.is_object() || state.empty()) {
+            return json::object();
+        }
+        state["entityId"] = entry.entityId;
+        state["epoch"] = entry.epoch;
+        state["sequence"] = entry.sequence;
+        state["defeated"] = entry.defeated;
+        state["removed"] = entry.removed;
         return state;
     }
 
@@ -289,6 +325,12 @@ void EnemySyncManager::ApplyTektiteState(Entry& entry) {
     const json& state = entry.latestState;
     if (state.value("entityId", std::string()) != entry.entityId ||
         state.value("epoch", static_cast<uint64_t>(0)) != mAreaEpoch) {
+        return;
+    }
+
+    entry.defeated = state.value("defeated", entry.defeated);
+    entry.removed = state.value("removed", entry.removed);
+    if (entry.localDeathStarted) {
         return;
     }
 
@@ -340,12 +382,10 @@ void EnemySyncManager::ApplyTektiteState(Entry& entry) {
         copyPose(state["morphTable"], tektite->morphTable);
     }
 
-    entry.defeated = state.value("defeated", entry.defeated);
-    entry.removed = state.value("removed", entry.removed);
-
-    if (entry.removed && !entry.localDeathStarted) {
+    if (entry.removed) {
+        entry.localDeathStarted = true;
         Actor_Kill(entry.actor);
-    } else if (entry.defeated && !entry.localDeathStarted) {
+    } else if (entry.defeated) {
         EnTite_TriggerNetworkDeath(entry.actor);
         entry.localDeathStarted = true;
     }
@@ -359,6 +399,10 @@ void EnemySyncManager::SendStateUpdate(Entry& entry) {
     ++entry.sequence;
     json state = BuildTektiteState(entry);
     state["sequence"] = entry.sequence;
+    state["epoch"] = mAreaEpoch;
+    state["defeated"] = entry.defeated;
+    state["removed"] = entry.removed;
+    entry.latestState = state;
 
     json payload;
     payload["type"] = Anchor::ENEMY_STATE_UPDATE;
@@ -384,8 +428,8 @@ void EnemySyncManager::SendAreaSnapshot(uint32_t targetClientId) {
         if (entry.actor != nullptr && !entry.removed && entry.actor->colChkInfo.health == 0) {
             entry.defeated = true;
         }
-        if (entry.actor != nullptr) {
-            json state = BuildTektiteState(entry);
+        json state = BuildTektiteState(entry);
+        if (!state.empty()) {
             records.push_back(state);
             highWater = std::max(highWater, entry.sequence);
         }
@@ -412,7 +456,7 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
     }
 
     mAreaEpoch = payload.value("epoch", static_cast<uint64_t>(0));
-    mSnapshotRequested = false;
+    mSnapshotRequested = true;
 
     if (!payload.contains("records") || !payload["records"].is_array()) {
         return;
@@ -578,12 +622,9 @@ bool EnemySyncManager::BeforeTektiteUpdate(Actor* actor, PlayState* play) {
     }
 
     if (entry.removed && !entry.localDeathStarted) {
+        entry.localDeathStarted = true;
         Actor_Kill(actor);
         return true;
-    }
-
-    if (!entry.latestState.is_null() && !entry.latestState.empty()) {
-        ApplyTektiteState(entry);
     }
 
     if (entry.defeated && !entry.localDeathStarted) {

@@ -23,6 +23,7 @@ void Anchor::Enable() {
 
 void Anchor::Disable() {
     Network::Disable();
+    EnemySyncManager::Instance().Reset();
 
     clients.clear();
     RefreshClientActors();
@@ -38,6 +39,7 @@ void Anchor::OnConnected() {
 }
 
 void Anchor::OnDisconnected() {
+    EnemySyncManager::Instance().Reset();
     RegisterHooks();
 }
 

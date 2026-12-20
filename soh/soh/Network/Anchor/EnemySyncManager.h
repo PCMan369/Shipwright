@@ -18,6 +18,7 @@ class EnemySyncManager {
     static EnemySyncManager& Instance();
 
     void Update(PlayState* play);
+    void Reset();
     void OnSceneSpawnActors();
     void HandlePacket(const std::string& type, const nlohmann::json& payload);
     void OnActorKill(Actor* actor);
@@ -61,6 +62,7 @@ class EnemySyncManager {
     std::unordered_map<std::string, Entry> mEntries;
     std::unordered_map<const Actor*, std::string> mActorToEntity;
     std::string mAreaKey;
+    std::string mSelectedEntityId;
     int16_t mScene = -1;
     int8_t mRoom = -1;
     uint64_t mEpochCounter = 0;

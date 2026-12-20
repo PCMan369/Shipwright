@@ -8,7 +8,7 @@ If you're having any trouble after reading through this `README`, feel free to a
 
 ## Split-save development status (TASK-004)
 
-> **Platform limitation:** The experimental TASK-004 split-save persistence work on this branch is desktop-only (Windows, Linux, and macOS). Nintendo Switch and Wii U are **not supported** by this work. Those builds retain the legacy platform save-write path and do not receive the desktop fail-closed handling for indeterminate save writes. Do not rely on the split-save migration or desktop save-safety guarantees on Switch or Wii U.
+> **Platform scope:** This experimental TASK-004 split-save work targets desktop (Windows, Linux, and macOS) **and Apple mobile (iOS/iPadOS)**. Nintendo Switch and Wii U are **not supported** by this work; those builds retain their legacy platform save-write path and do not receive the desktop/iOS fail-closed handling for indeterminate save writes. iOS/iPadOS target compilation and device-level save behavior still require verification; no platform durability certification is implied. Do not rely on TASK-004 split-save behavior on Switch or Wii U.
 
 # Quick Start
 

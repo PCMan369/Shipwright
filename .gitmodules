@@ -1,0 +1,8 @@
+[submodule "libultraship"]
+	path = libultraship
+	url = https://github.com/chrissotraidis/libultraship.git
+	branch = codex/harkinianpad-ios
+[submodule "torch"]
+	path = torch
+	url = https://github.com/HarbourMasters/Torch.git
+	branch = main

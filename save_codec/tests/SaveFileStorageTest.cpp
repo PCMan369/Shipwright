@@ -163,6 +163,25 @@ int main(int argc, char** argv) {
     assert(splitWrite.outcome == ootsplit::CommitOutcome::NOT_COMMITTED);
     assert(ReadBytes(mainFile) == "previous-save");
 
+    // L3 also applies to split-form candidates: validate the recombined legacy startup metadata
+    // before replacement, not merely the outer split classification.
+    json invalidSplitMetadata = fullCandidate;
+    invalidSplitMetadata["sections"]["sohStats"].erase("data");
+    assert(ootsplit::ClassifySlot(invalidSplitMetadata).cls == ootsplit::SlotClass::Split);
+    const auto invalidSplitWrite =
+        ootsplit::WriteVerifiedSaveFileAtomically(mainFile, invalidSplitMetadata.dump(1), true);
+    assert(invalidSplitWrite.outcome == ootsplit::CommitOutcome::NOT_COMMITTED);
+    assert(ReadBytes(mainFile) == "previous-save");
+
+    // M2: an ordinary legacy replacement that reaches rename but fails directory-sync confirmation
+    // must remain INDETERMINATE (never falsely reported as NOT_COMMITTED or published as success).
+    const auto indeterminateMain = dir / "indeterminate.sav";
+    WriteBytes(indeterminateMain, "previous-save");
+    const auto indeterminateLegacyWrite = ootsplit::WriteVerifiedSaveFileAtomically(
+        indeterminateMain, updatedLegacy.dump(1), false, ootsplit::WriteFailurePoint::BEFORE_DIRECTORY_SYNC);
+    assert(indeterminateLegacyWrite.outcome == ootsplit::CommitOutcome::INDETERMINATE);
+    assert(ootsplit::CanonicalBytes(ReadJson(indeterminateMain)) == ootsplit::CanonicalBytes(updatedLegacy));
+
     // Existing older but valid legacy backups are reusable after a failed split stage; they are never
     // overwritten and the newly generated candidate still reflects the current legacy snapshot.
     json olderLegacy = legacy;

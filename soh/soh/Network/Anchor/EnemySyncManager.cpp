@@ -169,7 +169,10 @@ bool EnemySyncManager::IsCurrentAuthority() const {
 void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
     const int16_t expectedActorListIndex =
         static_cast<int16_t>(CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteActorListIndex"), -1));
-    if (mScene != kTektiteTestScene || mRoom < 0 || expectedActorListIndex < 0) {
+    const int8_t expectedRoom =
+        static_cast<int8_t>(CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteRoom"), -1));
+    if (mScene != kTektiteTestScene || mRoom < 0 || expectedRoom < 0 || mRoom != expectedRoom ||
+        expectedActorListIndex < 0) {
         return;
     }
 
@@ -260,25 +263,32 @@ void EnemySyncManager::Update(PlayState* play) {
     }
 
     RefreshArea(play);
-    if (mScene != kTektiteTestScene ||
+    const int8_t expectedRoom =
+        static_cast<int8_t>(CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteRoom"), -1));
+    if (mScene != kTektiteTestScene || expectedRoom < 0 || mRoom != expectedRoom ||
         CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteActorListIndex"), -1) < 0) {
         return;
     }
 
-    // Authority selection happens once per area session. Existing authorities
-    // remain sticky; later entrants wait for a snapshot from that authority.
+    // Before claiming a new area, ask the team whether an authority is already
+    // active. This also gives simultaneous entrants a deterministic tie-break.
     if (mAuthorityClientId == 0) {
         const uint32_t candidateAuthority = FindAreaAuthority();
+        if (!mSnapshotReceived && !mPeerRequestedAuthority && !mSnapshotRequested) {
+            RequestAreaSnapshot();
+        }
+
         if (candidateAuthority == 0) {
             mAuthorityElectionStarted = false;
-            RequestAreaSnapshot();
-        } else if (!mPeerRequestedAuthority && !mAuthorityElectionStarted) {
-            mAuthorityElectionStarted = true;
-            mAuthorityElectionStartFrame = play->gameplayFrames;
-        } else if (!mPeerRequestedAuthority &&
-                   play->gameplayFrames - mAuthorityElectionStartFrame >= 30) {
-            mAuthorityClientId =
-                EnemySyncProtocol::RetainAreaAuthority(mAuthorityClientId, candidateAuthority);
+        } else if (!mPeerRequestedAuthority && !mSnapshotReceived) {
+            if (!mAuthorityElectionStarted) {
+                mAuthorityElectionStarted = true;
+                mAuthorityElectionStartFrame = play->gameplayFrames;
+            } else if (play->gameplayFrames - mAuthorityElectionStartFrame >=
+                       EnemySyncProtocol::kAuthorityDiscoveryFrames) {
+                mAuthorityClientId =
+                    EnemySyncProtocol::RetainAreaAuthority(mAuthorityClientId, candidateAuthority);
+            }
         }
     }
 
@@ -293,9 +303,9 @@ void EnemySyncManager::Update(PlayState* play) {
         for (auto& [entityId, entry] : mEntries) {
             entry.epoch = mAreaEpoch;
         }
-    } else if (!mSnapshotReceived) {
+    } else if (!mSnapshotReceived && !mPeerRequestedAuthority) {
         const uint32_t elapsed = play->gameplayFrames - mSnapshotRequestFrame;
-        if (!mSnapshotRequested || elapsed >= 90) {
+        if (!mSnapshotRequested || elapsed >= EnemySyncProtocol::kAuthorityDiscoveryFrames) {
             mSnapshotRequested = false;
             RequestAreaSnapshot();
         }
@@ -444,6 +454,15 @@ void EnemySyncManager::SendStateUpdate(Entry& entry, const std::string& ackReque
     state.erase("ackRequestId");
     state.erase("ackAccepted");
     state["entityId"] = entry.entityId;
+
+    if (ackRequestId.empty() && !entry.latestState.empty()) {
+        json previousState = entry.latestState;
+        previousState.erase("ackRequestId");
+        previousState.erase("ackAccepted");
+        if (state == previousState) {
+            return;
+        }
+    }
     state["sequence"] = ++entry.sequence;
     state["epoch"] = mAreaEpoch;
     state["defeated"] = entry.defeated;
@@ -720,7 +739,8 @@ void EnemySyncManager::HandlePacket(const std::string& type, const json& payload
     if (type == Anchor::ENEMY_STATE_REQUEST) {
         if (payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
             payload.value("room", static_cast<int8_t>(-1)) != mRoom || !IsAreaMember(senderId) ||
-            CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteActorListIndex"), -1) < 0) {
+            CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteActorListIndex"), -1) < 0 ||
+            CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteRoom"), -1) != mRoom) {
             return;
         }
 

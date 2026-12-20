@@ -20,6 +20,8 @@ inline uint32_t RetainAreaAuthority(uint32_t currentAuthority, uint32_t candidat
     return currentAuthority != 0 ? currentAuthority : candidateAuthority;
 }
 
+inline constexpr uint32_t kAuthorityDiscoveryFrames = 90;
+
 inline bool ShouldWinInitialAuthorityTie(uint32_t ownClientId, uint32_t requesterClientId) {
     return ownClientId != 0 && requesterClientId != 0 && ownClientId < requesterClientId;
 }

@@ -5,7 +5,6 @@
 #include <nlohmann/json.hpp>
 #include <atomic>
 #include <cstdint>
-#include <deque>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -39,7 +38,6 @@ class EnemySyncManager {
         bool localDeathStarted = false;
         nlohmann::json latestState;
         std::unordered_set<std::string> seenRequests;
-        std::deque<std::string> requestOrder;
     };
 
     EnemySyncManager() = default;

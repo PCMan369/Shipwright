@@ -18,7 +18,6 @@ extern PlayState* gPlayState;
 namespace {
 constexpr int16_t kTektiteTestScene = 96;
 constexpr int kStateUpdateFrameInterval = 3;
-constexpr size_t kRecentRequestLimit = 512;
 
 struct EnemySyncActorData {
     std::string entityId;
@@ -90,7 +89,6 @@ void EnemySyncManager::Reset() {
     mSnapshotRequested = false;
     mSnapshotReceived = false;
     mSnapshotRequestFrame = 0;
-    mSnapshotReceived = false;
     mResetRequested.store(false, std::memory_order_release);
 }
 
@@ -540,13 +538,9 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
 }
 
 void EnemySyncManager::RememberRequest(Entry& entry, const std::string& requestId) {
+    // This first slice tracks a single enemy per area, so keeping its request IDs
+    // for the whole session is cheap and prevents an old retry from being applied twice.
     entry.seenRequests.insert(requestId);
-    entry.requestOrder.push_back(requestId);
-
-    while (entry.requestOrder.size() > kRecentRequestLimit) {
-        entry.seenRequests.erase(entry.requestOrder.front());
-        entry.requestOrder.pop_front();
-    }
 }
 
 void EnemySyncManager::HandleDamageRequest(const json& payload) {

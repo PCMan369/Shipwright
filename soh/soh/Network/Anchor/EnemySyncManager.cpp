@@ -100,6 +100,7 @@ void EnemySyncManager::Reset() {
     mSnapshotReceived = false;
     mSnapshotRequestFrame = 0;
     mAuthorityElectionStarted = false;
+    mPeerRequestedAuthority = false;
     mAuthorityElectionStartFrame = 0;
     mResetRequested.store(false, std::memory_order_release);
 }
@@ -271,10 +272,11 @@ void EnemySyncManager::Update(PlayState* play) {
         if (candidateAuthority == 0) {
             mAuthorityElectionStarted = false;
             RequestAreaSnapshot();
-        } else if (!mAuthorityElectionStarted) {
+        } else if (!mPeerRequestedAuthority && !mAuthorityElectionStarted) {
             mAuthorityElectionStarted = true;
             mAuthorityElectionStartFrame = play->gameplayFrames;
-        } else if (play->gameplayFrames - mAuthorityElectionStartFrame >= 30) {
+        } else if (!mPeerRequestedAuthority &&
+                   play->gameplayFrames - mAuthorityElectionStartFrame >= 30) {
             mAuthorityClientId =
                 EnemySyncProtocol::RetainAreaAuthority(mAuthorityClientId, candidateAuthority);
         }
@@ -527,6 +529,7 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
     if (mAuthorityClientId == 0) {
         mAuthorityClientId = senderId;
         mAuthorityElectionStarted = false;
+        mPeerRequestedAuthority = false;
     }
 
     const uint64_t snapshotEpoch = payload.value("epoch", static_cast<uint64_t>(0));
@@ -723,10 +726,14 @@ void EnemySyncManager::HandlePacket(const std::string& type, const json& payload
 
         // If both players entered simultaneously, use client ID only to break the
         // initial no-authority tie. Once an authority exists, this path never replaces it.
+        if (mAuthorityClientId == 0) {
+            mPeerRequestedAuthority = true;
+        }
         if (mAuthorityClientId == 0 && Anchor::Instance != nullptr &&
             EnemySyncProtocol::ShouldWinInitialAuthorityTie(Anchor::Instance->ownClientId, senderId)) {
             mAuthorityClientId = Anchor::Instance->ownClientId;
             mAuthorityElectionStarted = false;
+            mPeerRequestedAuthority = false;
             if (mAreaEpoch == 0) {
                 ++mEpochCounter;
                 mAreaEpoch = (static_cast<uint64_t>(Anchor::Instance->ownClientId) << 32) | mEpochCounter;

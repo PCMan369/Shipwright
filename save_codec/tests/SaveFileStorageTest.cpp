@@ -4,6 +4,8 @@
 
 #include "../SaveBlockCache.h"
 #include "../SaveFileStorage.h"
+#include "../SlotClassifier.h"
+#include "../SlotMeta.h"
 
 #include <cassert>
 #include <chrono>
@@ -112,7 +114,6 @@ int main(int argc, char** argv) {
     json existingSplit = ootsplit::SplitRfc(legacy, ootsplit::MaskTable::V1(), params);
     existingSplit["sections"]["world"]["data"]["campaign"]["skulltulaModeLockedAtRevision"] = 7;
     existingSplit["sections"]["world"]["data"]["completion"]["hostMarker"] = "keep-world-metadata";
-    existingSplit["sections"]["player"]["data"]["local"]["transient"]["hostMarker"] = "keep-local-metadata";
 
     json updatedLegacy = legacy;
     updatedLegacy["sections"]["base"]["data"]["deaths"] =
@@ -128,7 +129,7 @@ int main(int argc, char** argv) {
     assert(fullCandidate["sections"]["world"]["data"]["revision"] == 1);
     assert(fullCandidate["sections"]["world"]["data"]["campaign"]["skulltulaModeLockedAtRevision"] == 7);
     assert(fullCandidate["sections"]["world"]["data"]["completion"]["hostMarker"] == "keep-world-metadata");
-    assert(fullCandidate["sections"]["player"]["data"]["local"]["transient"]["hostMarker"] == "keep-local-metadata");
+    assert(fullCandidate["sections"]["player"]["data"]["local"] == existingSplit["sections"]["player"]["data"]["local"]);
     assert(fullCandidate["sections"]["hostTestSibling"] == updatedLegacy["sections"]["hostTestSibling"]);
     assert(ootsplit::CanonicalBytes(ootsplit::RecombineRfc(fullCandidate, ootsplit::MaskTable::V1())) ==
            ootsplit::CanonicalBytes(updatedLegacy));

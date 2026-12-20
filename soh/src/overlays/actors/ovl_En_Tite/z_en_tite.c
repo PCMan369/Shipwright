@@ -930,7 +930,10 @@ void EnTite_ResumeLocalBehavior(Actor* thisx) {
     thisx->colChkInfo.damageEffect = 0;
 
     if (thisx->colChkInfo.health == 0) {
-        EnTite_SetupDeathCry(this);
+        // Do not restart a death animation/body-break that was already underway.
+        if (this->action != TEKTITE_DEATH_CRY && this->action != TEKTITE_FALL_APART) {
+            EnTite_SetupDeathCry(this);
+        }
     } else {
         EnTite_SetupIdle(this);
     }

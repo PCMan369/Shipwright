@@ -82,7 +82,8 @@ void EnemySyncManager::Reset() {
             while (liveActor != nullptr && liveActor != actor) {
                 liveActor = liveActor->next;
             }
-            if (liveActor == actor && liveActor->id == ACTOR_EN_TITE && liveActor->params == TEKTITE_RED) {
+            if (liveActor == actor && liveActor->id == ACTOR_EN_TITE && liveActor->params == TEKTITE_RED &&
+                liveActor->update != nullptr && liveActor->draw != nullptr) {
                 EnTite_ResumeLocalBehavior(liveActor);
             }
         }

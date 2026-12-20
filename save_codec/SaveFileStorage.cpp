@@ -308,8 +308,9 @@ json BuildSplitSaveCandidateForHostTest(const json& existingSplit, const json& l
     json& newWorld = candidate["sections"]["world"]["data"];
     json& newCampaign = newWorld["campaign"];
     for (auto it = oldCampaign.begin(); it != oldCampaign.end(); ++it) {
-        if (it.key() != "id" && it.key() != "createdAt" && it.key() != "quest" &&
-            !newCampaign.contains(it.key())) {
+        if (it.key() != "id" && it.key() != "createdAt" && it.key() != "quest") {
+            // Split-only campaign metadata (notably skulltulaModeLockedAtRevision) is not present
+            // in the legacy snapshot and must survive a full split-aware save.
             newCampaign[it.key()] = it.value();
         }
     }

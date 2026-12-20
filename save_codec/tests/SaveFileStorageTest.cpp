@@ -109,7 +109,10 @@ int main(int argc, char** argv) {
     params.created_at = 1700000000000LL;
     params.updated_at = 1700000000100LL;
     params.skulltula_mode = "individual";
-    const json existingSplit = ootsplit::SplitRfc(legacy, ootsplit::MaskTable::V1(), params);
+    json existingSplit = ootsplit::SplitRfc(legacy, ootsplit::MaskTable::V1(), params);
+    existingSplit["sections"]["world"]["data"]["campaign"]["skulltulaModeLockedAtRevision"] = 7;
+    existingSplit["sections"]["world"]["data"]["completion"]["hostMarker"] = "keep-world-metadata";
+    existingSplit["sections"]["player"]["data"]["local"]["transient"]["hostMarker"] = "keep-local-metadata";
 
     json updatedLegacy = legacy;
     updatedLegacy["sections"]["base"]["data"]["deaths"] =
@@ -123,6 +126,9 @@ int main(int argc, char** argv) {
     assert(fullCandidate["sections"]["world"]["data"]["campaign"]["id"] == oldCampaignId);
     assert(fullCandidate["sections"]["player"]["data"]["playerId"] == oldPlayerId);
     assert(fullCandidate["sections"]["world"]["data"]["revision"] == 1);
+    assert(fullCandidate["sections"]["world"]["data"]["campaign"]["skulltulaModeLockedAtRevision"] == 7);
+    assert(fullCandidate["sections"]["world"]["data"]["completion"]["hostMarker"] == "keep-world-metadata");
+    assert(fullCandidate["sections"]["player"]["data"]["local"]["transient"]["hostMarker"] == "keep-local-metadata");
     assert(fullCandidate["sections"]["hostTestSibling"] == updatedLegacy["sections"]["hostTestSibling"]);
     assert(ootsplit::CanonicalBytes(ootsplit::RecombineRfc(fullCandidate, ootsplit::MaskTable::V1())) ==
            ootsplit::CanonicalBytes(updatedLegacy));
@@ -173,12 +179,29 @@ int main(int argc, char** argv) {
            ootsplit::CanonicalBytes(updatedLegacy));
 
     // Default-OFF behavior performs no backup I/O. Unsupported and ambiguous legacy files stay excluded.
+    const auto failedBackupMain = dir / "failed-backup.sav";
+    const auto failedBackup = ootsplit::PrepareLegacyMigration(
+        failedBackupMain, legacy, params, true, ootsplit::WriteFailurePoint::BEFORE_REPLACE);
+    assert(!failedBackup.prepared);
+    assert(!std::filesystem::exists(failedBackupMain.string() + ".pre-split.bak"));
+
+    const auto invalidBackupMain = dir / "invalid-backup.sav";
+    const auto invalidBackupPath = std::filesystem::path(invalidBackupMain.string() + ".pre-split.bak");
+    WriteBytes(invalidBackupPath, "not-json");
+    const std::string invalidBackupBytes = ReadBytes(invalidBackupPath);
+    const auto invalidBackup = ootsplit::PrepareLegacyMigration(invalidBackupMain, legacy, params, true);
+    assert(!invalidBackup.prepared);
+    assert(ReadBytes(invalidBackupPath) == invalidBackupBytes);
+
     const auto offPath = dir / "off.sav";
     const auto disabled = ootsplit::PrepareLegacyMigration(offPath, legacy, params, false);
     assert(!disabled.prepared && !std::filesystem::exists(offPath.string() + ".pre-split.bak"));
     json randomizerLegacy = legacy;
     randomizerLegacy["fileType"] = 1;
     assert(!ootsplit::IsSupportedVanillaLegacyForMigration(randomizerLegacy));
+    json speedrunLegacy = legacy;
+    speedrunLegacy["fileType"] = 4;
+    assert(!ootsplit::IsSupportedVanillaLegacyForMigration(speedrunLegacy));
     json absentTypeRando = legacy;
     absentTypeRando.erase("fileType");
     absentTypeRando["sections"]["randomizer"] = {{"version", 1}, {"data", {{"seed", "ambiguous"}}}};

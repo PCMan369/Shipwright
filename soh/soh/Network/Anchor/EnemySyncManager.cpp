@@ -740,7 +740,8 @@ void EnemySyncManager::HandlePacket(const std::string& type, const json& payload
     const uint32_t senderId = payload.value("clientId", static_cast<uint32_t>(0));
 
     if (type == Anchor::ENEMY_STATE_REQUEST) {
-        if (payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
+        if (Anchor::Instance == nullptr || senderId == 0 || senderId == Anchor::Instance->ownClientId ||
+            payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
             payload.value("room", static_cast<int8_t>(-1)) != mRoom || !IsAreaMember(senderId) ||
             CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteActorListIndex"), -1) < 0 ||
             CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteRoom"), -1) != mRoom) {

@@ -811,6 +811,68 @@ void EnemySyncManager::SendDamageRequest(Entry& entry, Actor* actor) {
     Anchor::Instance->SendJsonToRemote(payload);
 }
 
+bool EnemySyncManager::PrepareTektiteAITarget(Actor* actor, PlayState* play) {
+    if (actor == nullptr || play == nullptr || Anchor::Instance == nullptr || !IsCurrentAuthority() ||
+        mActorToEntity.find(actor) == mActorToEntity.end()) {
+        return false;
+    }
+
+    Player* localPlayer = GET_PLAYER(play);
+    if (localPlayer == nullptr) {
+        return false;
+    }
+
+    std::vector<EnemySyncProtocol::TargetCandidate> candidates;
+    std::unordered_map<uint32_t, Vec3f> targetPositions;
+
+    auto addCandidate = [&](uint32_t clientId, const Vec3f& position) {
+        if (clientId == 0 || !std::isfinite(position.x) || !std::isfinite(position.y) ||
+            !std::isfinite(position.z)) {
+            return;
+        }
+
+        const f32 dx = position.x - actor->world.pos.x;
+        const f32 dy = position.y - actor->world.pos.y;
+        const f32 dz = position.z - actor->world.pos.z;
+        const f32 distanceSquared = (dx * dx) + (dy * dy) + (dz * dz);
+        if (!std::isfinite(distanceSquared)) {
+            return;
+        }
+
+        candidates.push_back({ clientId, distanceSquared });
+        targetPositions.emplace(clientId, position);
+    };
+
+    const uint32_t ownClientId = Anchor::Instance->ownClientId;
+    if ((localPlayer->stateFlags1 & PLAYER_STATE1_DEAD) == 0) {
+        addCandidate(ownClientId, localPlayer->actor.world.pos);
+    }
+
+    // Remote PLAYER_UPDATE positions are already maintained on the game thread.
+    // Only include players with a live dummy actor in this exact team/scene/room.
+    for (const auto& [clientId, client] : Anchor::Instance->clients) {
+        if (clientId == ownClientId || !IsAreaMember(clientId) || client.player == nullptr ||
+            client.player->actor.update == nullptr || (client.stateFlags1 & PLAYER_STATE1_DEAD) != 0) {
+            continue;
+        }
+
+        addCandidate(clientId, client.posRot.pos);
+    }
+
+    const uint32_t targetClientId = EnemySyncProtocol::SelectNearestTarget(candidates);
+    const auto targetIt = targetPositions.find(targetClientId);
+    if (targetClientId == 0 || targetIt == targetPositions.end()) {
+        return false;
+    }
+
+    Vec3f targetPosition = targetIt->second;
+    actor->xzDistToPlayer = Actor_WorldDistXZToPoint(actor, &targetPosition);
+    actor->yDistToPlayer = targetPosition.y - actor->world.pos.y;
+    actor->xyzDistToPlayerSq = SQ(actor->xzDistToPlayer) + SQ(actor->yDistToPlayer);
+    actor->yawTowardsPlayer = Actor_WorldYawTowardPoint(actor, &targetPosition);
+    return true;
+}
+
 bool EnemySyncManager::BeforeTektiteUpdate(Actor* actor, PlayState* play) {
     if (mResetRequested.exchange(false, std::memory_order_acq_rel) || Anchor::Instance == nullptr ||
         !Anchor::Instance->isConnected) {
@@ -929,6 +991,10 @@ void EnemySyncManager::OnActorDestroy(Actor* actor) {
             break;
         }
     }
+}
+
+extern "C" bool EnemySync_TektitePrepareAITarget(Actor* actor, PlayState* play) {
+    return EnemySyncManager::Instance().PrepareTektiteAITarget(actor, play);
 }
 
 extern "C" bool EnemySync_TektiteBeforeUpdate(Actor* actor, PlayState* play) {

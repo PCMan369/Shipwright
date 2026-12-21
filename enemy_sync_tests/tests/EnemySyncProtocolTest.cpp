@@ -5,9 +5,12 @@
 #include "EnemySyncProtocol.h"
 
 #include <cassert>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 int main() {
     using namespace EnemySyncProtocol;
@@ -41,6 +44,15 @@ int main() {
     assert(!ShouldRequestAreaSnapshot(false, true, false));
     assert(!ShouldRequestAreaSnapshot(true, false, false));
     assert(!ShouldRequestAreaSnapshot(false, false, true));
+
+    // One authority selects the nearest eligible player; ties are deterministic.
+    assert(SelectNearestTarget({ { 12, 400.0f }, { 81, 100.0f } }) == 81);
+    assert(SelectNearestTarget({ { 12, 25.0f }, { 81, 100.0f } }) == 12);
+    assert(SelectNearestTarget({ { 81, 49.0f }, { 12, 49.0f } }) == 12);
+    assert(SelectNearestTarget({ { 12, 49.0f }, { 81, 49.0f } }) == 12);
+    assert(SelectNearestTarget({ { 0, 1.0f }, { 12, std::numeric_limits<float>::infinity() },
+                                 { 81, -1.0f } }) == 0);
+    assert(SelectNearestTarget({}) == 0);
 
     uint64_t epoch = 0;
     uint64_t sequence = 99;

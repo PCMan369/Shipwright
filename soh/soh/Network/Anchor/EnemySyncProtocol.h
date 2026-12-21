@@ -1,10 +1,39 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace EnemySyncProtocol {
+
+struct TargetCandidate {
+    uint32_t clientId;
+    float distanceSquared;
+};
+
+inline uint32_t SelectNearestTarget(const std::vector<TargetCandidate>& candidates) {
+    uint32_t selectedClientId = 0;
+    float nearestDistanceSquared = std::numeric_limits<float>::max();
+
+    for (const TargetCandidate& candidate : candidates) {
+        if (candidate.clientId == 0 || !std::isfinite(candidate.distanceSquared) ||
+            candidate.distanceSquared < 0.0f) {
+            continue;
+        }
+
+        if (candidate.distanceSquared < nearestDistanceSquared ||
+            (candidate.distanceSquared == nearestDistanceSquared &&
+             (selectedClientId == 0 || candidate.clientId < selectedClientId))) {
+            selectedClientId = candidate.clientId;
+            nearestDistanceSquared = candidate.distanceSquared;
+        }
+    }
+
+    return selectedClientId;
+}
 
 inline std::string MakeStaticEntityId(int16_t scene, int8_t room, int16_t actorListIndex, int16_t actorId,
                                       int16_t params) {

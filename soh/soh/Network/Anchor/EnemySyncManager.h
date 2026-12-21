@@ -25,6 +25,7 @@ class EnemySyncManager {
     void OnActorKill(Actor* actor);
     void OnActorDestroy(Actor* actor);
     bool BeforeTektiteUpdate(Actor* actor, PlayState* play);
+    bool PrepareTektiteAITarget(Actor* actor, PlayState* play);
     void AfterTektiteUpdate(Actor* actor, PlayState* play);
 
   private:

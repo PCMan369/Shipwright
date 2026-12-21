@@ -451,7 +451,7 @@ void EnTite_TurnTowardPlayer(EnTite* this, PlayState* play) {
     if ((this->actor.params == TEKTITE_BLUE) && (this->actor.bgCheckFlags & 0x20)) {
         this->actor.world.pos.y += this->actor.yDistToWater;
     }
-    angleToPlayer = Actor_WorldYawTowardActor(&this->actor, &GET_PLAYER(play)->actor) - this->actor.world.rot.y;
+    angleToPlayer = this->actor.yawTowardsPlayer - this->actor.world.rot.y;
     if (angleToPlayer > 0) {
         turnVelocity = (angleToPlayer / 42.0f) + 10.0f;
         this->actor.world.rot.y += (turnVelocity * 2);
@@ -958,7 +958,23 @@ void EnTite_Update(Actor* thisx, PlayState* play) {
     EnTite_CheckDamage(thisx, play);
     // Stay still if hit by immunity damage type this frame
     if (thisx->colChkInfo.damageEffect != 0xE) {
+        // Apply the shared encounter's selected player only while running the AI.
+        // Restore engine-local player metrics before the rest of the actor update.
+        const f32 localXZDistToPlayer = thisx->xzDistToPlayer;
+        const f32 localYDistToPlayer = thisx->yDistToPlayer;
+        const f32 localXYZDistToPlayerSq = thisx->xyzDistToPlayerSq;
+        const s16 localYawTowardsPlayer = thisx->yawTowardsPlayer;
+        const bool hasSharedAITarget = EnemySync_TektitePrepareAITarget(thisx, play);
+
         this->actionFunc(this, play);
+
+        if (hasSharedAITarget) {
+            thisx->xzDistToPlayer = localXZDistToPlayer;
+            thisx->yDistToPlayer = localYDistToPlayer;
+            thisx->xyzDistToPlayerSq = localXYZDistToPlayerSq;
+            thisx->yawTowardsPlayer = localYawTowardsPlayer;
+        }
+
         Actor_MoveXZGravity(thisx);
         Actor_UpdateBgCheckInfo(play, thisx, 25.0f, 40.0f, 20.0f, this->unk_2DC);
         // If on water, snap feet to surface and spawn ripples

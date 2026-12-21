@@ -955,26 +955,29 @@ void EnTite_Update(Actor* thisx, PlayState* play) {
     WaterBox* waterBox;
     f32 waterSurfaceY;
 
+    // Keep the original Tektite distance thresholds and reactions, but evaluate
+    // player-relative checks against the same selected player as the AI action.
+    const f32 localXZDistToPlayer = thisx->xzDistToPlayer;
+    const f32 localYDistToPlayer = thisx->yDistToPlayer;
+    const f32 localXYZDistToPlayerSq = thisx->xyzDistToPlayerSq;
+    const s16 localYawTowardsPlayer = thisx->yawTowardsPlayer;
+    const bool hasSharedAITarget = EnemySync_TektitePrepareAITarget(thisx, play);
+
     EnTite_CheckDamage(thisx, play);
     // Stay still if hit by immunity damage type this frame
     if (thisx->colChkInfo.damageEffect != 0xE) {
-        // Apply the shared encounter's selected player only while running the AI.
-        // Restore engine-local player metrics before the rest of the actor update.
-        const f32 localXZDistToPlayer = thisx->xzDistToPlayer;
-        const f32 localYDistToPlayer = thisx->yDistToPlayer;
-        const f32 localXYZDistToPlayerSq = thisx->xyzDistToPlayerSq;
-        const s16 localYawTowardsPlayer = thisx->yawTowardsPlayer;
-        const bool hasSharedAITarget = EnemySync_TektitePrepareAITarget(thisx, play);
-
         this->actionFunc(this, play);
+    }
 
-        if (hasSharedAITarget) {
-            thisx->xzDistToPlayer = localXZDistToPlayer;
-            thisx->yDistToPlayer = localYDistToPlayer;
-            thisx->xyzDistToPlayerSq = localXYZDistToPlayerSq;
-            thisx->yawTowardsPlayer = localYawTowardsPlayer;
-        }
+    // Restore engine-local metrics before the remaining, non-AI actor update.
+    if (hasSharedAITarget) {
+        thisx->xzDistToPlayer = localXZDistToPlayer;
+        thisx->yDistToPlayer = localYDistToPlayer;
+        thisx->xyzDistToPlayerSq = localXYZDistToPlayerSq;
+        thisx->yawTowardsPlayer = localYawTowardsPlayer;
+    }
 
+    if (thisx->colChkInfo.damageEffect != 0xE) {
         Actor_MoveXZGravity(thisx);
         Actor_UpdateBgCheckInfo(play, thisx, 25.0f, 40.0f, 20.0f, this->unk_2DC);
         // If on water, snap feet to surface and spawn ripples

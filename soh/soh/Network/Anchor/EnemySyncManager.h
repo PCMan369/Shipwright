@@ -90,6 +90,7 @@ class EnemySyncManager {
 extern "C" {
 #endif
 
+bool EnemySync_TektitePrepareAITarget(Actor* actor, PlayState* play);
 bool EnemySync_TektiteBeforeUpdate(Actor* actor, PlayState* play);
 void EnemySync_TektiteAfterUpdate(Actor* actor, PlayState* play);
 void EnemySync_OnActorKill(Actor* actor);

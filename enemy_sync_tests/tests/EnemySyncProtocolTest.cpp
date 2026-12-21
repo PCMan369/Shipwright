@@ -48,6 +48,10 @@ int main() {
     // One authority selects the nearest eligible player; ties are deterministic.
     assert(SelectNearestTarget({ { 12, 400.0f }, { 81, 100.0f } }) == 81);
     assert(SelectNearestTarget({ { 12, 25.0f }, { 81, 100.0f } }) == 12);
+
+    // A single player is a valid complete encounter; no party quorum is required.
+    assert(SelectNearestTarget({ { 12, 144.0f } }) == 12); // local player alone
+    assert(SelectNearestTarget({ { 81, 144.0f } }) == 81); // remote player alone
     assert(SelectNearestTarget({ { 81, 49.0f }, { 12, 49.0f } }) == 12);
     assert(SelectNearestTarget({ { 12, 49.0f }, { 81, 49.0f } }) == 12);
     assert(SelectNearestTarget({ { 0, 1.0f }, { 12, std::numeric_limits<float>::infinity() },

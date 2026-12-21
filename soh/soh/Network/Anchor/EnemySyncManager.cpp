@@ -850,6 +850,7 @@ bool EnemySyncManager::PrepareTektiteAITarget(Actor* actor, PlayState* play) {
         addCandidate(ownClientId, localPlayer->actor.world.pos);
     }
 
+    bool hasRemotePlayerInArea = false;
     // Remote PLAYER_UPDATE positions are already maintained on the game thread.
     // Only include players with a live dummy actor in this exact team/scene/room.
     for (const auto& [clientId, client] : Anchor::Instance->clients) {
@@ -859,6 +860,15 @@ bool EnemySyncManager::PrepareTektiteAITarget(Actor* actor, PlayState* play) {
         }
 
         addCandidate(clientId, client.posRot.pos);
+        hasRemotePlayerInArea = true;
+    }
+
+    // No teammate is participating in this area's shared encounter. Keep the
+    // engine's native local-player metrics untouched for exact single-player
+    // behavior, including an Anchor session with only one player in the room.
+    // A single remote teammate is sufficient; nobody else must join the fight.
+    if (!hasRemotePlayerInArea) {
+        return false;
     }
 
     const uint32_t targetClientId = EnemySyncProtocol::SelectNearestTarget(candidates);

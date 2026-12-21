@@ -174,15 +174,20 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
         gSaveContext.equips.buttonItems[0] = originalButtonItem0;
     }
 
-    if (Anchor::Instance->roomState.pvpMode == 0 ||
-        (Anchor::Instance->roomState.pvpMode == 1 &&
-         client.teamId == CVarGetString(CVAR_REMOTE_ANCHOR("TeamId"), "default"))) {
+    const bool allowPlayerVsPlayer =
+        Anchor::Instance->roomState.pvpMode != 0 &&
+        !(Anchor::Instance->roomState.pvpMode == 1 &&
+          client.teamId == CVarGetString(CVAR_REMOTE_ANCHOR("TeamId"), "default"));
+
+    if (allowPlayerVsPlayer) {
+        actor->flags &= ~ACTOR_FLAG_LOCK_ON_DISABLED;
+    } else {
         actor->flags |= ACTOR_FLAG_LOCK_ON_DISABLED;
-        return;
     }
 
-    actor->flags &= ~ACTOR_FLAG_LOCK_ON_DISABLED;
-
+    // Enemy damage must still reach remote players when PvP is disabled.
+    // In that mode the dummy accepts only enemy-aligned AT collisions, so
+    // another player's weapon cannot damage it.
     if (player->cylinder.base.acFlags & AC_HIT && player->invincibilityTimer == 0) {
         Anchor::Instance->SendPacket_DamagePlayer(client.clientId, player->actor.colChkInfo.damageEffect,
                                                   player->actor.colChkInfo.damage);
@@ -196,16 +201,18 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
     Collider_UpdateCylinder(&player->actor, &player->cylinder);
 
     if (!(player->stateFlags2 & PLAYER_STATE2_FROZEN)) {
-        if (!(player->stateFlags1 & (PLAYER_STATE1_DEAD | PLAYER_STATE1_HANGING_OFF_LEDGE |
+        if (allowPlayerVsPlayer &&
+            !(player->stateFlags1 & (PLAYER_STATE1_DEAD | PLAYER_STATE1_HANGING_OFF_LEDGE |
                                      PLAYER_STATE1_CLIMBING_LEDGE | PLAYER_STATE1_ON_HORSE))) {
             CollisionCheck_SetOC(play, &play->colChkCtx, &player->cylinder.base);
         }
 
         if (!(player->stateFlags1 & (PLAYER_STATE1_DEAD | PLAYER_STATE1_DAMAGED)) &&
             (player->invincibilityTimer <= 0)) {
+            player->cylinder.base.acFlags = AC_ON | (allowPlayerVsPlayer ? AC_TYPE_ALL : AC_TYPE_ENEMY);
             CollisionCheck_SetAC(play, &play->colChkCtx, &player->cylinder.base);
 
-            if (player->invincibilityTimer < 0) {
+            if (allowPlayerVsPlayer && player->invincibilityTimer < 0) {
                 CollisionCheck_SetAT(play, &play->colChkCtx, &player->cylinder.base);
             }
         }

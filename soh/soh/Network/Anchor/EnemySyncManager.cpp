@@ -2,8 +2,10 @@
 #include "EnemySyncProtocol.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <utility>
+#include <vector>
 
 #include "Anchor.h"
 #include "soh/ObjectExtension/ActorListIndex.h"

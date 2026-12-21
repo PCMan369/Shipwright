@@ -209,7 +209,9 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
 
         if (!(player->stateFlags1 & (PLAYER_STATE1_DEAD | PLAYER_STATE1_DAMAGED)) &&
             (player->invincibilityTimer <= 0)) {
-            player->cylinder.base.acFlags = AC_ON | (allowPlayerVsPlayer ? AC_TYPE_ALL : AC_TYPE_ENEMY);
+            player->cylinder.base.acFlags &= ~AC_TYPE_ALL;
+            player->cylinder.base.acFlags |= AC_ON | (allowPlayerVsPlayer ? (AC_TYPE_PLAYER | AC_TYPE_ENEMY)
+                                                                          : AC_TYPE_ENEMY);
             CollisionCheck_SetAC(play, &play->colChkCtx, &player->cylinder.base);
 
             if (allowPlayerVsPlayer && player->invincibilityTimer < 0) {

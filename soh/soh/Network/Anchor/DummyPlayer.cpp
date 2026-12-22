@@ -201,6 +201,9 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
             if (damage < 0) {
                 damage = 0;
             }
+            if (CVarGetInteger(CVAR_ENHANCEMENT("IvanCoopModeEnabled"), 0)) {
+                damage = static_cast<int>(damage * GET_PLAYER(play)->ivanDamageMultiplier);
+            }
 
             Anchor::Instance->SendPacket_DamagePlayer(
                 client.clientId, toucher.effect,

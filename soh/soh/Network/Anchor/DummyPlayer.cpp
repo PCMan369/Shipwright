@@ -178,7 +178,7 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
     }
 
     const bool allowPlayerVsPlayer =
-        Anchor::Instance->roomState.pvpMode != 0 &&
+        !client.isPaused && Anchor::Instance->roomState.pvpMode != 0 &&
         !(Anchor::Instance->roomState.pvpMode == 1 &&
           client.teamId == CVarGetString(CVAR_REMOTE_ANCHOR("TeamId"), "default"));
 
@@ -193,6 +193,7 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
     // intended for PvP weapons and maps the Tektite's damage flags to zero damage.
     if (player->cylinder.base.acFlags & AC_HIT) {
         const bool registeredTektiteHit =
+            !client.isPaused &&
             EnemySyncManager::Instance().IsActiveRegisteredTektite(player->cylinder.base.ac) &&
             EnemySyncManager::Instance().ShouldDummyAcceptEnemyCollision(client.clientId);
         const ColliderInfo* attackInfo = player->cylinder.info.acHitInfo;
@@ -233,7 +234,7 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
 
     Collider_UpdateCylinder(&player->actor, &player->cylinder);
 
-    if (!(player->stateFlags2 & PLAYER_STATE2_FROZEN)) {
+    if (!client.isPaused && !(player->stateFlags2 & PLAYER_STATE2_FROZEN)) {
         if (allowPlayerVsPlayer &&
             !(player->stateFlags1 & (PLAYER_STATE1_DEAD | PLAYER_STATE1_HANGING_OFF_LEDGE |
                                      PLAYER_STATE1_CLIMBING_LEDGE | PLAYER_STATE1_ON_HORSE))) {

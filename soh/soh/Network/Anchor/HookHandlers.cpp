@@ -86,6 +86,8 @@ void Anchor::RegisterHooks() {
         }
     });
 
+    COND_HOOK(OnKaleidoUpdate, isConnected, [&]() { SendPacket_PlayerPauseStatus(true); });
+
     COND_HOOK(OnPlayerUpdate, isConnected, [&]() {
         if (justLoadedSave) {
             justLoadedSave = false;

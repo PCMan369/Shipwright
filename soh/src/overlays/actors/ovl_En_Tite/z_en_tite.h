@@ -41,6 +41,12 @@ extern "C" {
 bool EnTite_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint8_t damageEffect);
 void EnTite_TriggerNetworkDeath(Actor* actor);
 void EnTite_ResumeLocalBehavior(Actor* actor);
+int16_t EnTite_GetNetworkActionId(Actor* actor);
+int16_t EnTite_GetNetworkAnimationId(Actor* actor);
+bool EnTite_ApplyNetworkAIState(Actor* actor, int16_t actionId, int16_t animationId, uint8_t mode,
+                                float startFrame, float endFrame, float curFrame, float playSpeed,
+                                float morphWeight, float morphRate, uint8_t movementFlags, int16_t prevRot,
+                                const Vec3s* prevTransl, const Vec3s* baseTransl, bool rebuildUpdateFunc);
 #ifdef __cplusplus
 }
 #endif

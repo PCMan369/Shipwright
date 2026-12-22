@@ -33,6 +33,8 @@ typedef struct {
     s16 sceneNum;
     s8 curRoomNum;
     s32 entranceIndex;
+    bool isPaused = false;
+    uint32_t lastPlayerUpdateFrame = 0;
 
     // Only available in PLAYER_UPDATE packets
     s32 linkAge;
@@ -77,6 +79,7 @@ class Anchor : public Network {
     bool justLoadedSave = false;
     bool isHandlingUpdateTeamState = false;
     bool isProcessingIncomingPacket = false;
+    bool mLocalPauseStatusSent = false;
     std::queue<nlohmann::json> incomingPacketQueue;
     std::mutex incomingPacketQueueMutex;
     std::queue<nlohmann::json> outgoingPacketQueue;
@@ -146,6 +149,7 @@ class Anchor : public Network {
     static Anchor* Instance;
     std::map<uint32_t, AnchorClient> clients;
     RoomState roomState;
+    bool isPaused = false;
 
     void Enable();
     void Disable();
@@ -169,6 +173,7 @@ class Anchor : public Network {
     void SendPacket_OcarinaSfx(uint8_t note, float modulator, int8_t bend);
     void SendPacket_PlayerSfx(u16 sfxId);
     void SendPacket_PlayerUpdate();
+    void SendPacket_PlayerPauseStatus(bool paused);
     void SendPacket_RequestTeamState();
     void SendPacket_RequestTeleport(u32 clientId);
     void SendPacket_SetCheckStatus(RandomizerCheck rc);

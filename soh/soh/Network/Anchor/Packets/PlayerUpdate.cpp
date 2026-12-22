@@ -23,6 +23,10 @@ void Anchor::SendPacket_PlayerUpdate() {
         return;
     }
 
+    // A normal update is the resume transition, even when no peers are nearby.
+    isPaused = false;
+    mLocalPauseStatusSent = false;
+
     uint32_t currentPlayerCount = 0;
     for (auto& [clientId, client] : clients) {
         if (client.sceneNum == gPlayState->sceneNum && client.online && client.isSaveLoaded && !client.self) {
@@ -39,6 +43,7 @@ void Anchor::SendPacket_PlayerUpdate() {
     payload["type"] = PLAYER_UPDATE;
     payload["sceneNum"] = gPlayState->sceneNum;
     payload["curRoomNum"] = gPlayState->roomCtx.curRoom.num;
+    payload["isPaused"] = false;
     payload["entranceIndex"] = gSaveContext.entranceIndex;
     payload["linkAge"] = gSaveContext.linkAge;
     payload["posRot"]["pos"] = player->actor.world.pos;
@@ -77,11 +82,47 @@ void Anchor::SendPacket_PlayerUpdate() {
     }
 }
 
+void Anchor::SendPacket_PlayerPauseStatus(bool paused) {
+    if (!IsSaveLoaded() || gPlayState == nullptr || !isConnected) return;
+    if (paused == isPaused && (!paused || mLocalPauseStatusSent)) return;
+
+    isPaused = paused;
+    mLocalPauseStatusSent = paused;
+
+    nlohmann::json payload;
+    payload["type"] = PLAYER_UPDATE;
+    payload["pauseStatusOnly"] = true;
+    payload["isPaused"] = paused;
+    payload["sceneNum"] = gPlayState->sceneNum;
+    payload["curRoomNum"] = gPlayState->roomCtx.curRoom.num;
+    payload["quiet"] = true;
+
+    for (const auto& [clientId, client] : clients) {
+        if (clientId == ownClientId || !client.online || !client.isSaveLoaded ||
+            client.teamId != CVarGetString(CVAR_REMOTE_ANCHOR("TeamId"), "default") ||
+            client.sceneNum != gPlayState->sceneNum) continue;
+        payload["targetClientId"] = clientId;
+        SendJsonToRemote(payload);
+    }
+}
+
 void Anchor::HandlePacket_PlayerUpdate(nlohmann::json payload) {
     uint32_t clientId = payload["clientId"].get<uint32_t>();
 
     if (clients.contains(clientId)) {
         auto& client = clients[clientId];
+
+        // Pause-only heartbeats must not replace pose or combat state.
+        if (payload.value("pauseStatusOnly", false)) {
+            client.isPaused = payload.value("isPaused", false);
+            client.sceneNum = payload.value("sceneNum", client.sceneNum);
+            client.curRoomNum = payload.value("curRoomNum", client.curRoomNum);
+            client.lastPlayerUpdateFrame = gPlayState != nullptr ? gPlayState->gameplayFrames : 0;
+            return;
+        }
+
+        client.isPaused = payload.value("isPaused", false);
+        client.lastPlayerUpdateFrame = gPlayState != nullptr ? gPlayState->gameplayFrames : 0;
 
         if (client.linkAge != payload.value("linkAge", (s32)LINK_AGE_ADULT)) {
             shouldRefreshActors = true;

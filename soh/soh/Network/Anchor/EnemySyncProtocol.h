@@ -24,6 +24,28 @@ inline bool ShouldEnableEnemyDamageCollision(bool encounterActive, bool isAuthor
     return encounterActive && isAuthority && dummyInArea && dummyAvailable && isSelectedTarget;
 }
 
+inline bool IsCombatTargetEligible(bool inArea, bool paused, bool alive, bool dummyAvailable) {
+    return inArea && !paused && alive && dummyAvailable;
+}
+
+inline uint32_t SelectLowestEligibleAuthority(const std::vector<uint32_t>& clientIds) {
+    uint32_t selected = 0;
+    for (uint32_t clientId : clientIds) {
+        if (clientId != 0 && (selected == 0 || clientId < selected)) selected = clientId;
+    }
+    return selected;
+}
+
+inline bool CanAcceptAuthorityTerm(uint64_t incomingTerm, uint64_t currentTerm, bool isInitial, bool isTakeover) {
+    if (isInitial) return currentTerm == 0 && incomingTerm == 1;
+    return isTakeover && currentTerm != std::numeric_limits<uint64_t>::max() &&
+           incomingTerm == currentTerm + 1;
+}
+
+inline std::string MakeDynamicEntityId(uint64_t epoch, uint64_t spawnSerial) {
+    return "dynamic:" + std::to_string(epoch) + ":" + std::to_string(spawnSerial);
+}
+
 inline uint32_t SelectNearestTarget(const std::vector<TargetCandidate>& candidates) {
     uint32_t selectedClientId = 0;
     float nearestDistanceSquared = std::numeric_limits<float>::max();

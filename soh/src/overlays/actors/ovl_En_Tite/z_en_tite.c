@@ -177,6 +177,90 @@ void EnTite_SetupAction(EnTite* this, EnTiteActionFunc actionFunc) {
     this->actionFunc = actionFunc;
 }
 
+static EnTiteActionFunc EnTite_NetworkActionFromId(int16_t actionId) {
+    switch (actionId) {
+        case 0: return EnTite_Idle;
+        case 1: return EnTite_Attack;
+        case 2: return EnTite_TurnTowardPlayer;
+        case 3: return EnTite_MoveTowardPlayer;
+        case 4: return EnTite_Recoil;
+        case 5: return EnTite_Stunned;
+        case 6: return EnTite_DeathCry;
+        case 7: return EnTite_FallApart;
+        case 8: return EnTite_FlipOnBack;
+        case 9: return EnTite_FlipUpright;
+        default: return NULL;
+    }
+}
+
+int16_t EnTite_GetNetworkActionId(Actor* actor) {
+    if (actor == NULL) return -1;
+    EnTiteActionFunc fn = ((EnTite*)actor)->actionFunc;
+    for (int16_t id = 0; id <= 9; ++id) {
+        if (EnTite_NetworkActionFromId(id) == fn) return id;
+    }
+    return -1;
+}
+
+static AnimationHeader* EnTite_NetworkAnimationFromId(int16_t animationId) {
+    switch (animationId) {
+        case 0: return &object_tite_Anim_0012E4;
+        case 1: return &object_tite_Anim_00083C;
+        case 2: return &object_tite_Anim_0004F8;
+        case 3: return &object_tite_Anim_00069C;
+        case 4: return &object_tite_Anim_000A14;
+        case 5: return &object_tite_Anim_000C70;
+        default: return NULL;
+    }
+}
+
+int16_t EnTite_GetNetworkAnimationId(Actor* actor) {
+    if (actor == NULL) return -1;
+    void* animation = ((EnTite*)actor)->skelAnime.animation;
+    for (int16_t id = 0; id <= 5; ++id) {
+        if (EnTite_NetworkAnimationFromId(id) == animation) return id;
+    }
+    return -1;
+}
+
+bool EnTite_ApplyNetworkAIState(Actor* actor, int16_t actionId, int16_t animationId, uint8_t mode,
+                                float startFrame, float endFrame, float curFrame, float playSpeed,
+                                float morphWeight, float morphRate, uint8_t movementFlags, int16_t prevRot,
+                                const Vec3s* prevTransl, const Vec3s* baseTransl, bool rebuildUpdateFunc) {
+    if (actor == NULL || mode > ANIMMODE_LOOP_PARTIAL_INTERP) return false;
+
+    EnTite* this = (EnTite*)actor;
+    EnTiteActionFunc actionFunc = EnTite_NetworkActionFromId(actionId);
+    AnimationHeader* animation = EnTite_NetworkAnimationFromId(animationId);
+    if (actionFunc == NULL || animation == NULL) return false;
+
+    this->actionFunc = actionFunc;
+    if (rebuildUpdateFunc) {
+        // Rebuild the local updater from portable metadata; never copy a function pointer across processes.
+        Animation_Change(&this->skelAnime, animation, playSpeed, startFrame, endFrame,
+                         (AnimationMode)mode, 0.0f);
+    } else {
+        this->skelAnime.animation = animation;
+    }
+
+    this->skelAnime.mode = mode;
+    this->skelAnime.startFrame = startFrame;
+    this->skelAnime.endFrame = endFrame;
+    this->skelAnime.curFrame = curFrame;
+    this->skelAnime.playSpeed = playSpeed;
+    this->skelAnime.morphWeight = morphWeight;
+    this->skelAnime.morphRate = morphRate;
+    this->skelAnime.movementFlags = movementFlags;
+    this->skelAnime.prevRot = prevRot;
+    if (prevTransl != NULL) this->skelAnime.prevTransl = *prevTransl;
+    if (baseTransl != NULL) this->skelAnime.baseTransl = *baseTransl;
+    this->collider.base.acFlags &= ~AC_HIT;
+    this->collider.base.atFlags &= ~AT_HIT;
+    actor->colChkInfo.damage = 0;
+    actor->colChkInfo.damageEffect = 0;
+    return true;
+}
+
 void EnTite_Init(Actor* thisx, PlayState* play) {
     EnTite* this = (EnTite*)thisx;
 

@@ -1,4 +1,6 @@
 #include "Anchor.h"
+#include "EnemySyncManager.h"
+#include "EnemySyncProtocol.h"
 #include "soh/Enhancements/nametag.h"
 
 extern "C" {
@@ -80,7 +82,8 @@ void DummyPlayer_Init(Actor* actor, PlayState* play) {
     player->cylinder.base.acFlags = AC_ON | AC_TYPE_PLAYER;
     player->cylinder.base.ocFlags2 = OC2_TYPE_1;
     player->cylinder.info.bumperFlags = BUMP_ON | BUMP_HOOKABLE | BUMP_NO_HITMARK;
-    player->actor.flags |= ACTOR_FLAG_HOOKSHOT_PULLS_PLAYER;
+    // Remote player colliders must keep updating even when outside the local camera.
+    player->actor.flags |= ACTOR_FLAG_HOOKSHOT_PULLS_PLAYER | ACTOR_FLAG_UPDATE_CULLING_DISABLED;
     player->cylinder.dim.radius = 30;
     player->actor.colChkInfo.damageTable = &DummyPlayerDamageTable;
 
@@ -185,17 +188,32 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
         actor->flags |= ACTOR_FLAG_LOCK_ON_DISABLED;
     }
 
-    // Enemy damage must still reach remote players when PvP is disabled.
-    // In that mode the dummy accepts only enemy-aligned AT collisions, so
-    // another player's weapon cannot damage it.
-    if (player->cylinder.base.acFlags & AC_HIT && player->invincibilityTimer == 0) {
-        Anchor::Instance->SendPacket_DamagePlayer(client.clientId, player->actor.colChkInfo.damageEffect,
-                                                  player->actor.colChkInfo.damage);
-        if (player->actor.colChkInfo.damageEffect == DUMMY_PLAYER_HIT_RESPONSE_STUN) {
-            Actor_SetColorFilter(&player->actor, 0, 0xFF, 0, 24);
-        } else {
-            player->invincibilityTimer = 20;
+    // Only the registered shared Tektite may forward enemy damage to a remote player.
+    // Read the attacker's actual toucher data: the dummy's weapon damage table is
+    // intended for PvP weapons and maps the Tektite's damage flags to zero damage.
+    if (player->cylinder.base.acFlags & AC_HIT) {
+        const bool registeredTektiteHit =
+            EnemySyncManager::Instance().IsActiveRegisteredTektite(player->cylinder.base.ac);
+        const ColliderInfo* attackInfo = player->cylinder.info.acHitInfo;
+        if (registeredTektiteHit && attackInfo != nullptr && player->invincibilityTimer == 0) {
+            const ColliderTouch& toucher = attackInfo->toucher;
+            int damage = static_cast<int>(toucher.damage) - player->cylinder.info.bumper.defense;
+            if (damage < 0) {
+                damage = 0;
+            }
+
+            Anchor::Instance->SendPacket_DamagePlayer(
+                client.clientId, toucher.effect,
+                EnemySyncProtocol::ToDamagePacketUnits(static_cast<uint8_t>(damage)));
+            if (toucher.effect == DUMMY_PLAYER_HIT_RESPONSE_STUN) {
+                Actor_SetColorFilter(&player->actor, 0, 0xFF, 0, 24);
+            } else {
+                player->invincibilityTimer = 20;
+            }
         }
+
+        // Do not allow an unrelated enemy collision to leave a pending dummy hit.
+        player->cylinder.base.acFlags &= ~AC_HIT;
     }
 
     Collider_UpdateCylinder(&player->actor, &player->cylinder);
@@ -209,9 +227,11 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
 
         if (!(player->stateFlags1 & (PLAYER_STATE1_DEAD | PLAYER_STATE1_DAMAGED)) &&
             (player->invincibilityTimer <= 0)) {
+            const bool allowRegisteredEnemyDamage =
+                EnemySyncManager::Instance().ShouldDummyAcceptEnemyCollision(client.clientId);
             player->cylinder.base.acFlags &= ~AC_TYPE_ALL;
-            player->cylinder.base.acFlags |= AC_ON | (allowPlayerVsPlayer ? (AC_TYPE_PLAYER | AC_TYPE_ENEMY)
-                                                                          : AC_TYPE_ENEMY);
+            player->cylinder.base.acFlags |= AC_ON | (allowPlayerVsPlayer ? AC_TYPE_PLAYER : 0) |
+                                             (allowRegisteredEnemyDamage ? AC_TYPE_ENEMY : 0);
             CollisionCheck_SetAC(play, &play->colChkCtx, &player->cylinder.base);
 
             if (allowPlayerVsPlayer && player->invincibilityTimer < 0) {

@@ -14,6 +14,16 @@ struct TargetCandidate {
     float distanceSquared;
 };
 
+inline uint8_t ToDamagePacketUnits(uint8_t damage) {
+    // DAMAGE_PLAYER expands one packet unit into eight health units.
+    return static_cast<uint8_t>(damage / 8);
+}
+
+inline bool ShouldEnableEnemyDamageCollision(bool encounterActive, bool isAuthority, bool dummyInArea,
+                                             bool dummyAvailable) {
+    return encounterActive && isAuthority && dummyInArea && dummyAvailable;
+}
+
 inline uint32_t SelectNearestTarget(const std::vector<TargetCandidate>& candidates) {
     uint32_t selectedClientId = 0;
     float nearestDistanceSquared = std::numeric_limits<float>::max();

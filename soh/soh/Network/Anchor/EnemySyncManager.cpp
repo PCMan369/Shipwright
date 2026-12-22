@@ -99,6 +99,7 @@ void EnemySyncManager::Reset() {
     mRoom = -1;
     mAreaEpoch = 0;
     mAuthorityClientId = 0;
+    mSelectedTargetClientId = 0;
     mSnapshotRequested = false;
     mSnapshotReceived = false;
     mSnapshotRequestFrame = 0;
@@ -226,7 +227,8 @@ bool EnemySyncManager::ShouldDummyAcceptEnemyCollision(uint32_t clientId) const 
     }
 
     return EnemySyncProtocol::ShouldEnableEnemyDamageCollision(
-        IsActivePinnedTektiteEncounter(), IsCurrentAuthority(), IsAreaMember(clientId), dummyAvailable);
+        IsActivePinnedTektiteEncounter(), IsCurrentAuthority(), IsAreaMember(clientId), dummyAvailable,
+        clientId == mSelectedTargetClientId);
 }
 
 void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
@@ -928,15 +930,18 @@ bool EnemySyncManager::PrepareTektiteAITarget(Actor* actor, PlayState* play) {
     // behavior, including an Anchor session with only one player in the room.
     // A single remote teammate is sufficient; nobody else must join the fight.
     if (!hasRemotePlayerInArea) {
+        mSelectedTargetClientId = ownClientId;
         return false;
     }
 
     const uint32_t targetClientId = EnemySyncProtocol::SelectNearestTarget(candidates);
     const auto targetIt = targetPositions.find(targetClientId);
     if (targetClientId == 0 || targetIt == targetPositions.end()) {
+        mSelectedTargetClientId = 0;
         return false;
     }
 
+    mSelectedTargetClientId = targetClientId;
     Vec3f targetPosition = targetIt->second;
     actor->xzDistToPlayer = Actor_WorldDistXZToPoint(actor, &targetPosition);
     actor->yDistToPlayer = targetPosition.y - actor->world.pos.y;

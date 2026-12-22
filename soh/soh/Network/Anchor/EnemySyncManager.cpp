@@ -1289,16 +1289,26 @@ void EnemySyncManager::OnActorDestroy(Actor* actor) {
     mActorToEntity.erase(actorIt);
     ObjectExtension::GetInstance().Remove<EnemySyncActorData>(actor);
 
+    const bool areaStillActive =
+        gPlayState != nullptr && gPlayState->sceneNum == mScene && gPlayState->roomCtx.curRoom.num == mRoom;
     for (auto& [entityId, entry] : mEntries) {
         if (entry.actor == actor) {
-            if (actor->colChkInfo.health == 0) entry.defeated = true;
-            entry.removed = true;
-            json tombstone = BuildTektiteState(entry);
-            tombstone["defeated"] = entry.defeated;
-            tombstone["removed"] = true;
-            entry.latestState = std::move(tombstone);
-            entry.actor = nullptr;
-            if (IsCurrentAuthority()) SendStateUpdate(entry);
+            const bool defeated = actor->colChkInfo.health == 0;
+            if (EnemySyncProtocol::ShouldTombstoneOnActorDestroy(defeated, areaStillActive)) {
+                entry.defeated = entry.defeated || defeated;
+                entry.removed = true;
+                json tombstone = BuildTektiteState(entry);
+                tombstone["defeated"] = entry.defeated;
+                tombstone["removed"] = true;
+                entry.latestState = std::move(tombstone);
+                entry.actor = nullptr;
+                if (IsCurrentAuthority()) SendStateUpdate(entry);
+            } else {
+                // The old authority is unloading this area. Keep the last live
+                // state so the remaining player can take over without a false
+                // removal tombstone.
+                entry.actor = nullptr;
+            }
             break;
         }
     }

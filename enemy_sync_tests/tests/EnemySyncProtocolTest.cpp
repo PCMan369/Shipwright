@@ -102,6 +102,10 @@ int main() {
     assert(TryGetRequestOutcome(outcomes, "client-1:2", accepted) && !accepted);
     assert(!TryGetRequestOutcome(outcomes, "client-2:1", accepted));
 
+    assert(ShouldTombstoneOnActorDestroy(true, false));
+    assert(ShouldTombstoneOnActorDestroy(false, true));
+    assert(!ShouldTombstoneOnActorDestroy(false, false));
+
     bool defeated = false;
     bool removed = false;
     ApplyLifecycle(true, false, defeated, removed);

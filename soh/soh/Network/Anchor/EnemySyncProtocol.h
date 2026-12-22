@@ -149,6 +149,10 @@ inline void RememberRequest(std::unordered_map<std::string, bool>& outcomes, con
     outcomes[requestId] = accepted;
 }
 
+inline bool ShouldTombstoneOnActorDestroy(bool defeated, bool areaStillActive) {
+    return defeated || areaStillActive;
+}
+
 inline void ApplyLifecycle(bool incomingDefeated, bool incomingRemoved, bool& defeated, bool& removed) {
     defeated = defeated || incomingDefeated || incomingRemoved;
     removed = removed || incomingRemoved;

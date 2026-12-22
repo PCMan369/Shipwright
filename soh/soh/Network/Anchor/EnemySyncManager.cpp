@@ -169,6 +169,61 @@ bool EnemySyncManager::IsCurrentAuthority() const {
            mAuthorityClientId == Anchor::Instance->ownClientId;
 }
 
+bool EnemySyncManager::IsActiveRegisteredTektite(const Actor* actor) const {
+    if (actor == nullptr || Anchor::Instance == nullptr || !Anchor::Instance->isConnected ||
+        !IsCurrentAuthority() || mAreaEpoch == 0 || mScene != kTektiteTestScene || mRoom < 0) {
+        return false;
+    }
+
+    const int8_t expectedRoom =
+        static_cast<int8_t>(CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteRoom"), -1));
+    const int16_t expectedActorListIndex =
+        static_cast<int16_t>(CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteActorListIndex"), -1));
+    if (expectedRoom != mRoom || expectedActorListIndex < 0 || actor->id != ACTOR_EN_TITE ||
+        actor->params != TEKTITE_RED || (actor->room != mRoom && actor->room != -1) ||
+        GetActorListIndex(actor) != expectedActorListIndex) {
+        return false;
+    }
+
+    const auto actorIt = mActorToEntity.find(actor);
+    if (actorIt == mActorToEntity.end() || actorIt->second != mSelectedEntityId) {
+        return false;
+    }
+
+    const auto entryIt = mEntries.find(actorIt->second);
+    if (entryIt == mEntries.end()) {
+        return false;
+    }
+
+    const Entry& entry = entryIt->second;
+    return entry.actor == actor && entry.epoch == mAreaEpoch && !entry.defeated && !entry.removed &&
+           !entry.localDeathStarted;
+}
+
+bool EnemySyncManager::IsActivePinnedTektiteEncounter() const {
+    if (!IsCurrentAuthority()) {
+        return false;
+    }
+
+    for (const auto& [entityId, entry] : mEntries) {
+        if (entry.actor != nullptr && IsActiveRegisteredTektite(entry.actor)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool EnemySyncManager::ShouldDummyAcceptEnemyCollision(uint32_t clientId) const {
+    const auto clientIt = Anchor::Instance != nullptr ? Anchor::Instance->clients.find(clientId)
+                                                       : Anchor::Instance->clients.end();
+    const bool dummyAvailable = Anchor::Instance != nullptr && clientIt != Anchor::Instance->clients.end() &&
+                                clientIt->second.player != nullptr &&
+                                clientIt->second.player->actor.update != nullptr &&
+                                (clientIt->second.stateFlags1 & PLAYER_STATE1_DEAD) == 0;
+    return EnemySyncProtocol::ShouldEnableEnemyDamageCollision(
+        IsActivePinnedTektiteEncounter(), IsCurrentAuthority(), IsAreaMember(clientId), dummyAvailable);
+}
+
 void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
     const int16_t expectedActorListIndex =
         static_cast<int16_t>(CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteActorListIndex"), -1));
@@ -1011,6 +1066,10 @@ extern "C" bool EnemySync_TektitePrepareAITarget(Actor* actor, PlayState* play) 
 
 extern "C" bool EnemySync_TektiteBeforeUpdate(Actor* actor, PlayState* play) {
     return EnemySyncManager::Instance().BeforeTektiteUpdate(actor, play);
+}
+
+extern "C" bool EnemySync_TektiteShouldBypassCameraCulling(Actor* actor) {
+    return EnemySyncManager::Instance().IsActiveRegisteredTektite(actor);
 }
 
 extern "C" void EnemySync_TektiteAfterUpdate(Actor* actor, PlayState* play) {

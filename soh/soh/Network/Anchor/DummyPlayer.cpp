@@ -214,6 +214,16 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
             } else {
                 player->invincibilityTimer = 20;
             }
+        } else if (allowPlayerVsPlayer && player->cylinder.base.ac != nullptr &&
+                   player->cylinder.base.ac->category == ACTORCAT_PLAYER && player->invincibilityTimer == 0) {
+            // Preserve the existing player-weapon damage table when PvP is enabled.
+            Anchor::Instance->SendPacket_DamagePlayer(client.clientId, player->actor.colChkInfo.damageEffect,
+                                                      player->actor.colChkInfo.damage);
+            if (player->actor.colChkInfo.damageEffect == DUMMY_PLAYER_HIT_RESPONSE_STUN) {
+                Actor_SetColorFilter(&player->actor, 0, 0xFF, 0, 24);
+            } else {
+                player->invincibilityTimer = 20;
+            }
         }
 
         // Do not allow an unrelated enemy collision to leave a pending dummy hit.

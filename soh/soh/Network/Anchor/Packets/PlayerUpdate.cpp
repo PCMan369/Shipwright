@@ -1,5 +1,6 @@
 #include "soh/Network/Anchor/Anchor.h"
 #include "soh/Network/Anchor/JsonConversions.hpp"
+#include "soh/Network/Anchor/EnemySyncManager.h"
 #include <nlohmann/json.hpp>
 
 extern "C" {
@@ -88,6 +89,7 @@ void Anchor::SendPacket_PlayerPauseStatus(bool paused) {
 
     isPaused = paused;
     mLocalPauseStatusSent = paused;
+    if (paused) EnemySyncManager::Instance().NotifyLocalPause();
 
     nlohmann::json payload;
     payload["type"] = PLAYER_UPDATE;

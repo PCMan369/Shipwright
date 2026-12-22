@@ -34,6 +34,21 @@ int main() {
     assert(!ShouldEnableEnemyDamageCollision(true, true, true, false, true));
     assert(!ShouldEnableEnemyDamageCollision(true, true, true, true, false));
 
+    assert(IsCombatTargetEligible(true, false, true, true));
+    assert(!IsCombatTargetEligible(true, true, true, true)); // paused players stay in area, not in combat
+    assert(!IsCombatTargetEligible(true, false, false, true));
+    assert(!IsCombatTargetEligible(true, false, true, false));
+    assert(SelectLowestEligibleAuthority({ 12, 80, 21 }) == 12);
+    assert(SelectLowestEligibleAuthority({ 80, 21 }) == 21);
+    assert(SelectLowestEligibleAuthority({}) == 0);
+    assert(CanAcceptAuthorityTerm(1, 0, true, false));
+    assert(!CanAcceptAuthorityTerm(2, 0, true, false));
+    assert(CanAcceptAuthorityTerm(2, 1, false, true));
+    assert(!CanAcceptAuthorityTerm(1, 1, false, true));
+    assert(!CanAcceptAuthorityTerm(3, 1, false, true));
+    assert(MakeDynamicEntityId(1234, 1) == "dynamic:1234:1");
+    assert(MakeDynamicEntityId(1234, 1) != MakeDynamicEntityId(1234, 2));
+
     assert(MatchesArea("team-a", 96, 2, "team-a", 96, 2, true, true));
     assert(!MatchesArea("team-a", 96, 2, "team-b", 96, 2, true, true));
     assert(!MatchesArea("team-a", 96, 2, "team-a", 96, 3, true, true));

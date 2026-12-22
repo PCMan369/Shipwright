@@ -28,6 +28,8 @@ class EnemySyncManager {
     bool PrepareTektiteAITarget(Actor* actor, PlayState* play);
     bool IsActiveRegisteredTektite(const Actor* actor) const;
     bool ShouldDummyAcceptEnemyCollision(uint32_t clientId) const;
+    bool ShouldSkipTektiteSpawner(const Actor* spawner) const;
+    void NotifyLocalPause();
     void AfterTektiteUpdate(Actor* actor, PlayState* play);
 
   private:
@@ -45,6 +47,8 @@ class EnemySyncManager {
         bool defeated = false;
         bool removed = false;
         bool localDeathStarted = false;
+        bool dynamicSpawn = false;
+        std::string parentEntityId;
         nlohmann::json latestState;
         std::unordered_map<std::string, bool> seenRequests;
         std::unordered_map<std::string, PendingDamageRequest> pendingRequests;
@@ -55,9 +59,15 @@ class EnemySyncManager {
     void RefreshArea(PlayState* play);
     void RegisterCurrentTektite(PlayState* play);
     uint32_t FindAreaAuthority() const;
+    uint32_t FindNextAuthority() const;
+    bool IsSimulationCandidate(uint32_t clientId) const;
     bool IsAreaMember(uint32_t clientId) const;
     bool IsCurrentAuthority() const;
     bool IsActivePinnedTektiteEncounter() const;
+    std::string GetSpawnerEntityId(const Actor* actor) const;
+    bool RegisterTektite(Actor* actor, bool dynamicSpawn, const std::string& parentEntityId);
+    bool SpawnDynamicTektite(Entry& entry, const nlohmann::json& state);
+    void BeginAuthorityTakeover(PlayState* play);
     void RequestAreaSnapshot();
     void SendAreaSnapshot(uint32_t targetClientId);
     void SendStateUpdate(Entry& entry, const std::string& ackRequestId = {}, bool damageAccepted = true);
@@ -74,12 +84,13 @@ class EnemySyncManager {
     std::unordered_map<std::string, Entry> mEntries;
     std::unordered_map<const Actor*, std::string> mActorToEntity;
     std::string mAreaKey;
-    std::string mSelectedEntityId;
     int16_t mScene = -1;
     int8_t mRoom = -1;
     uint64_t mEpochCounter = 0;
     uint64_t mAreaEpoch = 0;
     uint64_t mNextRequestId = 0;
+    uint64_t mAuthorityTerm = 0;
+    uint64_t mNextDynamicEntityId = 0;
     uint32_t mAuthorityClientId = 0;
     uint32_t mSelectedTargetClientId = 0;
     bool mSnapshotRequested = false;
@@ -87,6 +98,7 @@ class EnemySyncManager {
     uint32_t mSnapshotRequestFrame = 0;
     bool mAuthorityElectionStarted = false;
     bool mPeerRequestedAuthority = false;
+    bool mTakeoverSnapshotPending = false;
     uint32_t mAuthorityElectionStartFrame = 0;
     std::atomic_bool mResetRequested = false;
 };
@@ -100,6 +112,7 @@ bool EnemySync_TektiteShouldBypassCameraCulling(Actor* actor);
 void EnemySync_TektiteAfterUpdate(Actor* actor, PlayState* play);
 void EnemySync_OnActorKill(Actor* actor);
 void EnemySync_OnActorDestroy(Actor* actor);
+bool EnemySync_ShouldSkipTektiteSpawner(const Actor* spawner);
 
 #ifdef __cplusplus
 }

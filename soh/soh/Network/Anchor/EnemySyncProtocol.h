@@ -38,11 +38,11 @@ inline uint32_t SelectLowestEligibleAuthority(const std::vector<uint32_t>& clien
 
 inline bool CanAcceptAuthorityTerm(uint64_t incomingTerm, uint64_t currentTerm, bool isInitial, bool isTakeover) {
     // A player joining an already-running area may first see authority term N > 1.
-    // With no established local term, any positive term from an eligible area member
-    // is a valid initial snapshot; subsequent changes must still be exactly +1.
+    // Existing members may also miss multiple transitions while paused/out of area.
+    // Accept a takeover only from an eligible area member and only at a strictly
+    // newer term; delayed lower/equal-term packets remain stale.
     if (isInitial) return currentTerm == 0 && incomingTerm > 0;
-    return isTakeover && currentTerm != std::numeric_limits<uint64_t>::max() &&
-           incomingTerm == currentTerm + 1;
+    return isTakeover && incomingTerm > currentTerm;
 }
 
 inline std::string MakeDynamicEntityId(uint64_t epoch, uint64_t spawnSerial) {

@@ -45,8 +45,9 @@ int main() {
     assert(CanAcceptAuthorityTerm(2, 0, true, false)); // late join after earlier handoffs
     assert(!CanAcceptAuthorityTerm(0, 0, true, false));
     assert(CanAcceptAuthorityTerm(2, 1, false, true));
+    assert(CanAcceptAuthorityTerm(3, 1, false, true)); // catch up after missed handoffs
     assert(!CanAcceptAuthorityTerm(1, 1, false, true));
-    assert(!CanAcceptAuthorityTerm(3, 1, false, true));
+    assert(!CanAcceptAuthorityTerm(2, 3, false, true)); // delayed old owner packet
     assert(MakeDynamicEntityId(1234, 1) == "dynamic:1234:1");
     assert(MakeDynamicEntityId(1234, 1) != MakeDynamicEntityId(1234, 2));
 

@@ -193,7 +193,8 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
     // intended for PvP weapons and maps the Tektite's damage flags to zero damage.
     if (player->cylinder.base.acFlags & AC_HIT) {
         const bool registeredTektiteHit =
-            EnemySyncManager::Instance().IsActiveRegisteredTektite(player->cylinder.base.ac);
+            EnemySyncManager::Instance().IsActiveRegisteredTektite(player->cylinder.base.ac) &&
+            EnemySyncManager::Instance().ShouldDummyAcceptEnemyCollision(client.clientId);
         const ColliderInfo* attackInfo = player->cylinder.info.acHitInfo;
         if (registeredTektiteHit && attackInfo != nullptr && player->invincibilityTimer == 0) {
             const ColliderTouch& toucher = attackInfo->toucher;

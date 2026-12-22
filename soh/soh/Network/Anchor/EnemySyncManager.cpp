@@ -135,8 +135,8 @@ uint32_t EnemySyncManager::FindAreaAuthority() const {
 
     const uint32_t ownId = Anchor::Instance->ownClientId;
     bool hasOtherEligibleMember = false;
-    for (const auto& [clientId, client] : Anchor::Instance->clients) {
-        if (clientId != ownId && IsSimulationCandidate(clientId)) {
+    for (const auto& clientEntry : Anchor::Instance->clients) {
+        if (clientEntry.first != ownId && IsSimulationCandidate(clientEntry.first)) {
             hasOtherEligibleMember = true;
             break;
         }
@@ -162,7 +162,7 @@ bool EnemySyncManager::IsSimulationCandidate(uint32_t clientId) const {
 
     auto it = Anchor::Instance->clients.find(clientId);
     if (it == Anchor::Instance->clients.end() || !IsAreaMember(clientId) || it->second.isPaused) return false;
-    return it->second.lastPlayerUpdateFrame == 0 || gPlayState == nullptr ||
+    return gPlayState == nullptr ||
            gPlayState->gameplayFrames - it->second.lastPlayerUpdateFrame <= kPlayerUpdateTimeoutFrames;
 }
 
@@ -171,8 +171,10 @@ uint32_t EnemySyncManager::FindNextAuthority() const {
     if (Anchor::Instance == nullptr) return 0;
     const uint32_t ownId = Anchor::Instance->ownClientId;
     if (IsSimulationCandidate(ownId)) candidates.push_back(ownId);
-    for (const auto& [clientId, client] : Anchor::Instance->clients) {
-        if (clientId != ownId && IsSimulationCandidate(clientId)) candidates.push_back(clientId);
+    for (const auto& clientEntry : Anchor::Instance->clients) {
+        if (clientEntry.first != ownId && IsSimulationCandidate(clientEntry.first)) {
+            candidates.push_back(clientEntry.first);
+        }
     }
     return EnemySyncProtocol::SelectLowestEligibleAuthority(candidates);
 }
@@ -334,7 +336,7 @@ bool EnemySyncManager::IsActiveRegisteredTektite(const Actor* actor) const {
            !entry.localDeathStarted;
 }
 
-bool EnemySyncManager::IsActivePinnedTektiteEncounter() const {
+bool EnemySyncManager::IsActiveTektiteEncounter() const {
     if (!IsCurrentAuthority()) return false;
     for (const auto& [entityId, entry] : mEntries) {
         if (entry.actor != nullptr && entry.epoch == mAreaEpoch && !entry.defeated && !entry.removed &&
@@ -354,7 +356,7 @@ bool EnemySyncManager::ShouldDummyAcceptEnemyCollision(uint32_t clientId) const 
     }
 
     return EnemySyncProtocol::ShouldEnableEnemyDamageCollision(
-        IsActivePinnedTektiteEncounter(), IsCurrentAuthority(), IsAreaMember(clientId), dummyAvailable,
+        IsActiveTektiteEncounter(), IsCurrentAuthority(), IsAreaMember(clientId), dummyAvailable,
         clientId == mSelectedTargetClientId);
 }
 
@@ -364,8 +366,8 @@ bool EnemySyncManager::ShouldSkipTektiteSpawner(const Actor* spawner) const {
 
     bool hasOtherAreaMember = false;
     const uint32_t ownId = Anchor::Instance->ownClientId;
-    for (const auto& [clientId, client] : Anchor::Instance->clients) {
-        if (clientId != ownId && IsAreaMember(clientId)) {
+    for (const auto& clientEntry : Anchor::Instance->clients) {
+        if (clientEntry.first != ownId && IsAreaMember(clientEntry.first)) {
             hasOtherAreaMember = true;
             break;
         }
@@ -753,6 +755,7 @@ void EnemySyncManager::SendStateUpdate(Entry& entry, const std::string& ackReque
     payload["room"] = mRoom;
     payload["authorityClientId"] = Anchor::Instance->ownClientId;
     payload["authorityTerm"] = mAuthorityTerm;
+    payload["dynamicEntityHighWater"] = mNextDynamicEntityId;
     payload["epoch"] = mAreaEpoch;
     payload["state"] = std::move(state);
     payload["quiet"] = true;
@@ -901,6 +904,8 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
         return;
     }
 
+    mNextDynamicEntityId = std::max(mNextDynamicEntityId,
+                                    payload.value("dynamicEntityHighWater", static_cast<uint64_t>(0)));
     const json& state = payload["state"];
     const std::string entityId = state.value("entityId", std::string());
     if (entityId.empty()) {

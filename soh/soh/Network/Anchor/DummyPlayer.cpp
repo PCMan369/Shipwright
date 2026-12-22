@@ -214,8 +214,9 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
             } else {
                 player->invincibilityTimer = 20;
             }
-        } else if (allowPlayerVsPlayer && player->cylinder.base.ac != nullptr &&
-                   player->cylinder.base.ac->category == ACTORCAT_PLAYER && player->invincibilityTimer == 0) {
+        } else if (allowPlayerVsPlayer && player->cylinder.info.acHit != nullptr &&
+                   (player->cylinder.info.acHit->atFlags & AT_TYPE_PLAYER) != 0 &&
+                   player->invincibilityTimer == 0) {
             // Preserve the existing player-weapon damage table when PvP is enabled.
             Anchor::Instance->SendPacket_DamagePlayer(client.clientId, player->actor.colChkInfo.damageEffect,
                                                       player->actor.colChkInfo.damage);

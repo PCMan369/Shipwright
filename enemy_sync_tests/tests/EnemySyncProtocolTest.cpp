@@ -27,11 +27,12 @@ int main() {
     assert(ToDamagePacketUnits(8) == 1); // Tektite contact = half a heart
     assert(ToDamagePacketUnits(16) == 2);
 
-    assert(ShouldEnableEnemyDamageCollision(true, true, true, true));
-    assert(!ShouldEnableEnemyDamageCollision(false, true, true, true));
-    assert(!ShouldEnableEnemyDamageCollision(true, false, true, true));
-    assert(!ShouldEnableEnemyDamageCollision(true, true, false, true));
-    assert(!ShouldEnableEnemyDamageCollision(true, true, true, false));
+    assert(ShouldEnableEnemyDamageCollision(true, true, true, true, true));
+    assert(!ShouldEnableEnemyDamageCollision(false, true, true, true, true));
+    assert(!ShouldEnableEnemyDamageCollision(true, false, true, true, true));
+    assert(!ShouldEnableEnemyDamageCollision(true, true, false, true, true));
+    assert(!ShouldEnableEnemyDamageCollision(true, true, true, false, true));
+    assert(!ShouldEnableEnemyDamageCollision(true, true, true, true, false));
 
     assert(MatchesArea("team-a", 96, 2, "team-a", 96, 2, true, true));
     assert(!MatchesArea("team-a", 96, 2, "team-b", 96, 2, true, true));

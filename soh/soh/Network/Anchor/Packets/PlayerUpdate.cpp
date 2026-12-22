@@ -24,8 +24,10 @@ void Anchor::SendPacket_PlayerUpdate() {
     }
 
     // A normal update is the resume transition, even when no peers are nearby.
+    const bool wasPaused = isPaused;
     isPaused = false;
     mLocalPauseStatusSent = false;
+    if (wasPaused) SendPacket_UpdateClientState();
 
     uint32_t currentPlayerCount = 0;
     for (auto& [clientId, client] : clients) {
@@ -88,6 +90,7 @@ void Anchor::SendPacket_PlayerPauseStatus(bool paused) {
 
     isPaused = paused;
     mLocalPauseStatusSent = paused;
+    SendPacket_UpdateClientState();
 
     nlohmann::json payload;
     payload["type"] = PLAYER_UPDATE;

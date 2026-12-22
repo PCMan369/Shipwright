@@ -44,6 +44,7 @@ nlohmann::json Anchor::PrepClientState() {
         payload["entranceIndex"] = 0x00;
     }
 
+    payload["isPaused"] = isPaused;
     return payload;
 }
 
@@ -72,5 +73,6 @@ void Anchor::HandlePacket_UpdateClientState(nlohmann::json payload) {
         clients[clientId].sceneNum = client.sceneNum;
         clients[clientId].curRoomNum = client.curRoomNum;
         clients[clientId].entranceIndex = client.entranceIndex;
+        clients[clientId].isPaused = client.isPaused;
     }
 }

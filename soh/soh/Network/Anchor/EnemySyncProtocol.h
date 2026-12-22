@@ -37,7 +37,10 @@ inline uint32_t SelectLowestEligibleAuthority(const std::vector<uint32_t>& clien
 }
 
 inline bool CanAcceptAuthorityTerm(uint64_t incomingTerm, uint64_t currentTerm, bool isInitial, bool isTakeover) {
-    if (isInitial) return currentTerm == 0 && incomingTerm == 1;
+    // A player joining an already-running area may first see authority term N > 1.
+    // With no established local term, any positive term from an eligible area member
+    // is a valid initial snapshot; subsequent changes must still be exactly +1.
+    if (isInitial) return currentTerm == 0 && incomingTerm > 0;
     return isTakeover && currentTerm != std::numeric_limits<uint64_t>::max() &&
            incomingTerm == currentTerm + 1;
 }
@@ -89,12 +92,6 @@ inline bool ShouldRequestAreaSnapshot(bool snapshotReceived, bool requestPending
 
 inline bool ShouldWinInitialAuthorityTie(uint32_t ownClientId, uint32_t requesterClientId) {
     return ownClientId != 0 && requesterClientId != 0 && ownClientId < requesterClientId;
-}
-
-inline bool MatchesPinnedTektite(int8_t expectedRoom, int16_t expectedActorListIndex, int8_t actorRoom,
-                                 int16_t actorListIndex) {
-    return expectedRoom >= 0 && expectedActorListIndex >= 0 &&
-           (actorRoom == expectedRoom || actorRoom == -1) && actorListIndex == expectedActorListIndex;
 }
 
 inline bool MatchesArea(const std::string& expectedTeam, int16_t expectedScene, int8_t expectedRoom,

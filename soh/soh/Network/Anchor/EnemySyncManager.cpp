@@ -1047,7 +1047,7 @@ void EnemySyncManager::HandlePacket(const std::string& type, const json& payload
         if (mAuthorityClientId == 0) {
             mPeerRequestedAuthority = true;
         }
-        if (mAuthorityClientId == 0 && Anchor::Instance != nullptr &&
+        if (mAuthorityClientId == 0 && mAuthorityTerm == 0 && Anchor::Instance != nullptr &&
             !Anchor::Instance->isPaused &&
             EnemySyncProtocol::ShouldWinInitialAuthorityTie(Anchor::Instance->ownClientId, senderId)) {
             mAuthorityClientId = Anchor::Instance->ownClientId;

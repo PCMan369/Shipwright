@@ -1304,10 +1304,13 @@ void EnemySyncManager::OnActorDestroy(Actor* actor) {
                 entry.actor = nullptr;
                 if (IsCurrentAuthority()) SendStateUpdate(entry);
             } else {
-                // The old authority is unloading this area. Keep the last live
-                // state so the remaining player can take over without a false
-                // removal tombstone.
+                // The old authority is unloading this area. Capture the final
+                // live transform/action before dropping the actor pointer, but
+                // do not mark the entity removed. The remaining player can then
+                // take over this same encounter.
+                entry.latestState = BuildTektiteState(entry);
                 entry.actor = nullptr;
+                if (IsCurrentAuthority()) SendStateUpdate(entry);
             }
             break;
         }

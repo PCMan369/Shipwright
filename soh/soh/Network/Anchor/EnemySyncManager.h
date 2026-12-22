@@ -26,6 +26,8 @@ class EnemySyncManager {
     void OnActorDestroy(Actor* actor);
     bool BeforeTektiteUpdate(Actor* actor, PlayState* play);
     bool PrepareTektiteAITarget(Actor* actor, PlayState* play);
+    bool IsActiveRegisteredTektite(const Actor* actor) const;
+    bool ShouldDummyAcceptEnemyCollision(uint32_t clientId) const;
     void AfterTektiteUpdate(Actor* actor, PlayState* play);
 
   private:
@@ -55,6 +57,7 @@ class EnemySyncManager {
     uint32_t FindAreaAuthority() const;
     bool IsAreaMember(uint32_t clientId) const;
     bool IsCurrentAuthority() const;
+    bool IsActivePinnedTektiteEncounter() const;
     void RequestAreaSnapshot();
     void SendAreaSnapshot(uint32_t targetClientId);
     void SendStateUpdate(Entry& entry, const std::string& ackRequestId = {}, bool damageAccepted = true);
@@ -92,6 +95,7 @@ extern "C" {
 
 bool EnemySync_TektitePrepareAITarget(Actor* actor, PlayState* play);
 bool EnemySync_TektiteBeforeUpdate(Actor* actor, PlayState* play);
+bool EnemySync_TektiteShouldBypassCameraCulling(Actor* actor);
 void EnemySync_TektiteAfterUpdate(Actor* actor, PlayState* play);
 void EnemySync_OnActorKill(Actor* actor);
 void EnemySync_OnActorDestroy(Actor* actor);

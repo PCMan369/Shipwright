@@ -205,7 +205,8 @@ bool EnemySyncManager::IsActivePinnedTektiteEncounter() const {
         return false;
     }
 
-    for (const auto& [entityId, entry] : mEntries) {
+    for (const auto& entryPair : mEntries) {
+        const Entry& entry = entryPair.second;
         if (entry.actor != nullptr && IsActiveRegisteredTektite(entry.actor)) {
             return true;
         }

@@ -29,7 +29,6 @@ class EnemySyncManager {
     bool IsActiveRegisteredTektite(const Actor* actor) const;
     bool ShouldDummyAcceptEnemyCollision(uint32_t clientId) const;
     bool ShouldSkipTektiteSpawner(const Actor* spawner) const;
-    void NotifyLocalPause();
     void AfterTektiteUpdate(Actor* actor, PlayState* play);
 
   private:

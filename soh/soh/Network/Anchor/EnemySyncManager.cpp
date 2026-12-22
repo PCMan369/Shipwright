@@ -58,10 +58,6 @@ json WriteVec3s(const Vec3s& value) {
     return json::array({ value.x, value.y, value.z });
 }
 
-bool IsSupportedTektite(const Actor* actor, int8_t room) {
-    return actor != nullptr && actor->id == ACTOR_EN_TITE && actor->params == TEKTITE_RED &&
-           (actor->room == room || actor->room == -1) && GetActorListIndex(actor) >= 0;
-}
 } // namespace
 
 EnemySyncManager& EnemySyncManager::Instance() {
@@ -186,16 +182,9 @@ bool EnemySyncManager::IsCurrentAuthority() const {
            Anchor::Instance->ownClientId != 0 && mAuthorityClientId == Anchor::Instance->ownClientId;
 }
 
-void EnemySyncManager::NotifyLocalPause() {
-    if (Anchor::Instance != nullptr && mAuthorityClientId == Anchor::Instance->ownClientId) {
-        // Relinquish locally before this process stops advancing gameplay frames.
-        // The next unpaused area member publishes the same-epoch, next-term state.
-        mAuthorityClientId = 0;
-    }
-}
-
 std::string EnemySyncManager::GetSpawnerEntityId(const Actor* actor) const {
-    if (actor == nullptr || actor->id != ACTOR_EN_ENCOUNT1 || actor->room != mRoom && actor->room != -1) {
+    if (actor == nullptr || actor->id != ACTOR_EN_ENCOUNT1 ||
+        (actor->room != mRoom && actor->room != -1)) {
         return {};
     }
     const int16_t actorListIndex = GetActorListIndex(actor);
@@ -222,7 +211,7 @@ bool EnemySyncManager::RegisterTektite(Actor* actor, bool dynamicSpawn, const st
         entityId = EnemySyncProtocol::MakeStaticEntityId(mScene, mRoom, actorListIndex, actor->id, actor->params);
     }
 
-    auto [it, inserted] = mEntries.try_emplace(entityId);
+    auto it = mEntries.try_emplace(entityId).first;
     Entry& entry = it->second;
     entry.entityId = entityId;
     entry.dynamicSpawn = dynamicSpawn;
@@ -524,13 +513,6 @@ void EnemySyncManager::OnSceneSpawnActors() {
     if (gPlayState != nullptr) Update(gPlayState);
 }
 
-
-void EnemySyncManager::OnSceneSpawnActors() {
-    if (gPlayState != nullptr) {
-        Update(gPlayState);
-    }
-}
-
 json EnemySyncManager::BuildTektiteState(const Entry& entry) const {
     json state;
     if (entry.actor == nullptr) {
@@ -579,6 +561,18 @@ json EnemySyncManager::BuildTektiteState(const Entry& entry) const {
     state["dynamicSpawn"] = entry.dynamicSpawn;
     state["parentEntityId"] = entry.parentEntityId;
     state["params"] = entry.actor->params;
+    if (entry.dynamicSpawn && !entry.parentEntityId.empty() && gPlayState != nullptr) {
+        Actor* parent = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].head;
+        while (parent != nullptr) {
+            if (GetSpawnerEntityId(parent) == entry.parentEntityId) {
+                const EnEncount1* spawner = reinterpret_cast<const EnEncount1*>(parent);
+                state["spawnerCurNumSpawn"] = spawner->curNumSpawn;
+                state["spawnerTotalNumSpawn"] = spawner->totalNumSpawn;
+                break;
+            }
+            parent = parent->next;
+        }
+    }
     state["requestOutcomes"] = json::object();
     for (const auto& [requestId, accepted] : entry.seenRequests) {
         state["requestOutcomes"][requestId] = accepted;
@@ -654,6 +648,19 @@ void EnemySyncManager::ApplyTektiteState(Entry& entry) {
     if (state.contains("requestOutcomes") && state["requestOutcomes"].is_object()) {
         for (auto it = state["requestOutcomes"].begin(); it != state["requestOutcomes"].end(); ++it) {
             if (it.value().is_boolean()) entry.seenRequests[it.key()] = it.value().get<bool>();
+        }
+    }
+
+    if (entry.dynamicSpawn && !entry.parentEntityId.empty() && gPlayState != nullptr) {
+        Actor* parent = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].head;
+        while (parent != nullptr) {
+            if (GetSpawnerEntityId(parent) == entry.parentEntityId) {
+                EnEncount1* spawner = reinterpret_cast<EnEncount1*>(parent);
+                spawner->curNumSpawn = state.value("spawnerCurNumSpawn", spawner->curNumSpawn);
+                spawner->totalNumSpawn = state.value("spawnerTotalNumSpawn", spawner->totalNumSpawn);
+                break;
+            }
+            parent = parent->next;
         }
     }
 
@@ -824,7 +831,7 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
     const bool sameAuthority = senderId == mAuthorityClientId && incomingTerm == mAuthorityTerm;
     const bool validTakeover = takeover && snapshotEpoch == mAreaEpoch &&
                                EnemySyncProtocol::CanAcceptAuthorityTerm(incomingTerm, mAuthorityTerm, false, true) &&
-                               FindNextAuthority() == senderId;
+                               IsSimulationCandidate(senderId);
     if (!initialAuthority && !sameAuthority && !validTakeover) return;
     if (mAreaEpoch != 0 && snapshotEpoch != mAreaEpoch && !initialAuthority) return;
 
@@ -1279,15 +1286,14 @@ void EnemySyncManager::OnActorDestroy(Actor* actor) {
 
     for (auto& [entityId, entry] : mEntries) {
         if (entry.actor == actor) {
-            if (actor->colChkInfo.health == 0) {
-                entry.defeated = true;
-                entry.removed = true;
-                json tombstone = BuildTektiteState(entry);
-                tombstone["defeated"] = true;
-                tombstone["removed"] = true;
-                entry.latestState = std::move(tombstone);
-            }
+            if (actor->colChkInfo.health == 0) entry.defeated = true;
+            entry.removed = true;
+            json tombstone = BuildTektiteState(entry);
+            tombstone["defeated"] = entry.defeated;
+            tombstone["removed"] = true;
+            entry.latestState = std::move(tombstone);
             entry.actor = nullptr;
+            if (IsCurrentAuthority()) SendStateUpdate(entry);
             break;
         }
     }

@@ -214,12 +214,14 @@ bool EnemySyncManager::IsActivePinnedTektiteEncounter() const {
 }
 
 bool EnemySyncManager::ShouldDummyAcceptEnemyCollision(uint32_t clientId) const {
-    const auto clientIt = Anchor::Instance != nullptr ? Anchor::Instance->clients.find(clientId)
-                                                       : Anchor::Instance->clients.end();
-    const bool dummyAvailable = Anchor::Instance != nullptr && clientIt != Anchor::Instance->clients.end() &&
-                                clientIt->second.player != nullptr &&
-                                clientIt->second.player->actor.update != nullptr &&
-                                (clientIt->second.stateFlags1 & PLAYER_STATE1_DEAD) == 0;
+    bool dummyAvailable = false;
+    if (Anchor::Instance != nullptr) {
+        const auto clientIt = Anchor::Instance->clients.find(clientId);
+        dummyAvailable = clientIt != Anchor::Instance->clients.end() && clientIt->second.player != nullptr &&
+                         clientIt->second.player->actor.update != nullptr &&
+                         (clientIt->second.stateFlags1 & PLAYER_STATE1_DEAD) == 0;
+    }
+
     return EnemySyncProtocol::ShouldEnableEnemyDamageCollision(
         IsActivePinnedTektiteEncounter(), IsCurrentAuthority(), IsAreaMember(clientId), dummyAvailable);
 }

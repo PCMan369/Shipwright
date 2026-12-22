@@ -21,6 +21,18 @@ int main() {
     assert(identityA != MakeStaticEntityId(96, 2, 18, 42, -1));
     assert(identityA != MakeStaticEntityId(96, 2, 17, 43, -1));
 
+    // Enemy contact damage is sent in packet units (the receiver multiplies by eight).
+    assert(ToDamagePacketUnits(0) == 0);
+    assert(ToDamagePacketUnits(7) == 0);
+    assert(ToDamagePacketUnits(8) == 1); // Tektite contact = half a heart
+    assert(ToDamagePacketUnits(16) == 2);
+
+    assert(ShouldEnableEnemyDamageCollision(true, true, true, true));
+    assert(!ShouldEnableEnemyDamageCollision(false, true, true, true));
+    assert(!ShouldEnableEnemyDamageCollision(true, false, true, true));
+    assert(!ShouldEnableEnemyDamageCollision(true, true, false, true));
+    assert(!ShouldEnableEnemyDamageCollision(true, true, true, false));
+
     assert(MatchesArea("team-a", 96, 2, "team-a", 96, 2, true, true));
     assert(!MatchesArea("team-a", 96, 2, "team-b", 96, 2, true, true));
     assert(!MatchesArea("team-a", 96, 2, "team-a", 96, 3, true, true));

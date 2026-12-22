@@ -20,8 +20,8 @@ inline uint8_t ToDamagePacketUnits(uint8_t damage) {
 }
 
 inline bool ShouldEnableEnemyDamageCollision(bool encounterActive, bool isAuthority, bool dummyInArea,
-                                             bool dummyAvailable) {
-    return encounterActive && isAuthority && dummyInArea && dummyAvailable;
+                                             bool dummyAvailable, bool isSelectedTarget) {
+    return encounterActive && isAuthority && dummyInArea && dummyAvailable && isSelectedTarget;
 }
 
 inline uint32_t SelectNearestTarget(const std::vector<TargetCandidate>& candidates) {

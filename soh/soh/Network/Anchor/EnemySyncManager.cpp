@@ -175,16 +175,8 @@ bool EnemySyncManager::IsActiveRegisteredTektite(const Actor* actor) const {
         return false;
     }
 
-    const int8_t expectedRoom =
-        static_cast<int8_t>(CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteRoom"), -1));
-    const int16_t expectedActorListIndex =
-        static_cast<int16_t>(CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteActorListIndex"), -1));
-    if (expectedRoom != mRoom || expectedActorListIndex < 0 || actor->id != ACTOR_EN_TITE ||
-        actor->params != TEKTITE_RED || (actor->room != mRoom && actor->room != -1) ||
-        GetActorListIndex(actor) != expectedActorListIndex) {
-        return false;
-    }
-
+    // Check the registry before dereferencing the collision's actor pointer. A
+    // collider may still reference an actor that was destroyed after collision.
     const auto actorIt = mActorToEntity.find(actor);
     if (actorIt == mActorToEntity.end() || actorIt->second != mSelectedEntityId) {
         return false;
@@ -196,8 +188,18 @@ bool EnemySyncManager::IsActiveRegisteredTektite(const Actor* actor) const {
     }
 
     const Entry& entry = entryIt->second;
-    return entry.actor == actor && entry.epoch == mAreaEpoch && !entry.defeated && !entry.removed &&
-           !entry.localDeathStarted;
+    if (entry.actor != actor || entry.epoch != mAreaEpoch || entry.defeated || entry.removed ||
+        entry.localDeathStarted) {
+        return false;
+    }
+
+    const int8_t expectedRoom =
+        static_cast<int8_t>(CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteRoom"), -1));
+    const int16_t expectedActorListIndex =
+        static_cast<int16_t>(CVarGetInteger(CVAR_REMOTE_ANCHOR("TestTektiteActorListIndex"), -1));
+    return expectedRoom == mRoom && expectedActorListIndex >= 0 && actor->id == ACTOR_EN_TITE &&
+           actor->params == TEKTITE_RED && (actor->room == mRoom || actor->room == -1) &&
+           GetActorListIndex(actor) == expectedActorListIndex;
 }
 
 bool EnemySyncManager::IsActivePinnedTektiteEncounter() const {

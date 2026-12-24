@@ -102,9 +102,10 @@ int main() {
     assert(TryGetRequestOutcome(outcomes, "client-1:2", accepted) && !accepted);
     assert(!TryGetRequestOutcome(outcomes, "client-2:1", accepted));
 
-    assert(ShouldTombstoneOnActorDestroy(true, false));
-    assert(ShouldTombstoneOnActorDestroy(false, true));
-    assert(!ShouldTombstoneOnActorDestroy(false, false));
+    assert(ShouldTombstoneOnActorDestroy(true));
+    // A live actor teardown is recoverable, even when scene/room IDs stay the same
+    // (for example, a death/respawn that rebuilds the local actor context).
+    assert(!ShouldTombstoneOnActorDestroy(false));
 
     bool defeated = false;
     bool removed = false;

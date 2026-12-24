@@ -1289,26 +1289,26 @@ void EnemySyncManager::OnActorDestroy(Actor* actor) {
     mActorToEntity.erase(actorIt);
     ObjectExtension::GetInstance().Remove<EnemySyncActorData>(actor);
 
-    const bool areaStillActive =
-        gPlayState != nullptr && gPlayState->sceneNum == mScene && gPlayState->roomCtx.curRoom.num == mRoom;
     for (auto& [entityId, entry] : mEntries) {
         if (entry.actor == actor) {
             const bool defeated = actor->colChkInfo.health == 0;
-            if (EnemySyncProtocol::ShouldTombstoneOnActorDestroy(defeated, areaStillActive)) {
-                entry.defeated = entry.defeated || defeated;
+            if (EnemySyncProtocol::ShouldTombstoneOnActorDestroy(defeated)) {
+                entry.defeated = true;
                 entry.removed = true;
                 json tombstone = BuildTektiteState(entry);
-                tombstone["defeated"] = entry.defeated;
+                tombstone["defeated"] = true;
                 tombstone["removed"] = true;
                 entry.latestState = std::move(tombstone);
                 entry.actor = nullptr;
                 if (IsCurrentAuthority()) SendStateUpdate(entry);
             } else {
-                // The old authority is unloading this area. Capture the final
-                // live transform/action before dropping the actor pointer, but
-                // do not mark the entity removed. The remaining player can then
-                // take over this same encounter.
-                entry.latestState = BuildTektiteState(entry);
+                // A live Tektite can be destroyed during a local actor-context
+                // rebuild, including a death/respawn in the same scene and room.
+                // That is not an enemy defeat. Keep the latest authoritative state
+                // and let RegisterCurrentTektite rebuild or reattach the local actor.
+                if (IsCurrentAuthority() || entry.latestState.empty()) {
+                    entry.latestState = BuildTektiteState(entry);
+                }
                 entry.actor = nullptr;
                 if (IsCurrentAuthority()) SendStateUpdate(entry);
             }

@@ -149,8 +149,10 @@ inline void RememberRequest(std::unordered_map<std::string, bool>& outcomes, con
     outcomes[requestId] = accepted;
 }
 
-inline bool ShouldTombstoneOnActorDestroy(bool defeated, bool areaStillActive) {
-    return defeated || areaStillActive;
+inline bool ShouldTombstoneOnActorDestroy(bool defeated) {
+    // Actor-context teardown can happen during a respawn without changing the
+    // scene/room IDs. Only confirmed enemy defeat is a permanent tombstone.
+    return defeated;
 }
 
 inline void ApplyLifecycle(bool incomingDefeated, bool incomingRemoved, bool& defeated, bool& removed) {

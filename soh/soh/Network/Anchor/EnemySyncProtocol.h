@@ -90,6 +90,19 @@ inline bool ShouldRequestAreaSnapshot(bool snapshotReceived, bool requestPending
     return !snapshotReceived && !requestPending && !isAuthority;
 }
 
+// A returning client may initially see stale peer area metadata. Give the
+// snapshot request one full retry window before it self-elects and fences the
+// real area's authority. This preserves the bounded solo fallback.
+inline constexpr uint8_t kInitialAuthoritySnapshotRetries = 1;
+
+inline bool ShouldRetryAreaSnapshotBeforeInitialElection(bool snapshotReceived, bool requestPending,
+                                                          bool peerRequestedAuthority, uint8_t retryCount,
+                                                          uint8_t maxRetries, uint32_t elapsedFrames,
+                                                          uint32_t retryFrames) {
+    return !snapshotReceived && requestPending && !peerRequestedAuthority && retryCount < maxRetries &&
+           elapsedFrames >= retryFrames;
+}
+
 inline bool ShouldWinInitialAuthorityTie(uint32_t ownClientId, uint32_t requesterClientId) {
     return ownClientId != 0 && requesterClientId != 0 && ownClientId < requesterClientId;
 }

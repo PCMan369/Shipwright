@@ -105,6 +105,7 @@ void EnemySyncManager::Reset() {
     mAuthorityElectionStarted = false;
     mPeerRequestedAuthority = false;
     mAuthorityElectionStartFrame = 0;
+    mInitialElectionSnapshotRetries = 0;
     mResetRequested.store(false, std::memory_order_release);
 }
 
@@ -461,17 +462,33 @@ void EnemySyncManager::Update(PlayState* play) {
 
         if (candidateAuthority == 0) {
             mAuthorityElectionStarted = false;
+            mInitialElectionSnapshotRetries = 0;
         } else if (!mPeerRequestedAuthority && !mSnapshotReceived) {
             if (!mAuthorityElectionStarted) {
                 mAuthorityElectionStarted = true;
                 mAuthorityElectionStartFrame = play->gameplayFrames;
-            } else if (play->gameplayFrames - mAuthorityElectionStartFrame >=
-                       EnemySyncProtocol::kAuthorityDiscoveryFrames) {
-                mAuthorityClientId = candidateAuthority;
-                mAuthorityTerm = 1;
-                if (candidateAuthority == Anchor::Instance->ownClientId && mAreaEpoch == 0) {
-                    ++mEpochCounter;
-                    mAreaEpoch = (static_cast<uint64_t>(Anchor::Instance->ownClientId) << 32) | mEpochCounter;
+                mInitialElectionSnapshotRetries = 0;
+            } else {
+                const uint32_t elapsedFrames = play->gameplayFrames - mAuthorityElectionStartFrame;
+                if (EnemySyncProtocol::ShouldRetryAreaSnapshotBeforeInitialElection(
+                        mSnapshotReceived, mSnapshotRequested, mPeerRequestedAuthority,
+                        mInitialElectionSnapshotRetries,
+                        EnemySyncProtocol::kInitialAuthoritySnapshotRetries, elapsedFrames,
+                        EnemySyncProtocol::kAuthorityDiscoveryFrames)) {
+                    // The first request may have reached the server before the
+                    // returning peer's area metadata was current. Retry once
+                    // before promoting this client and fencing the existing authority.
+                    mSnapshotRequested = false;
+                    RequestAreaSnapshot();
+                    ++mInitialElectionSnapshotRetries;
+                    mAuthorityElectionStartFrame = play->gameplayFrames;
+                } else if (elapsedFrames >= EnemySyncProtocol::kAuthorityDiscoveryFrames) {
+                    mAuthorityClientId = candidateAuthority;
+                    mAuthorityTerm = 1;
+                    if (candidateAuthority == Anchor::Instance->ownClientId && mAreaEpoch == 0) {
+                        ++mEpochCounter;
+                        mAreaEpoch = (static_cast<uint64_t>(Anchor::Instance->ownClientId) << 32) | mEpochCounter;
+                    }
                 }
             }
         }

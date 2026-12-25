@@ -68,6 +68,14 @@ int main() {
     assert(!ShouldRequestAreaSnapshot(true, false, false));
     assert(!ShouldRequestAreaSnapshot(false, false, true));
 
+    assert(kInitialAuthoritySnapshotRetries == 1);
+    assert(ShouldRetryAreaSnapshotBeforeInitialElection(false, true, false, 0, 1, 90, 90));
+    assert(!ShouldRetryAreaSnapshotBeforeInitialElection(true, true, false, 0, 1, 90, 90));
+    assert(!ShouldRetryAreaSnapshotBeforeInitialElection(false, false, false, 0, 1, 90, 90));
+    assert(!ShouldRetryAreaSnapshotBeforeInitialElection(false, true, true, 0, 1, 90, 90));
+    assert(!ShouldRetryAreaSnapshotBeforeInitialElection(false, true, false, 1, 1, 90, 90));
+    assert(!ShouldRetryAreaSnapshotBeforeInitialElection(false, true, false, 0, 1, 89, 90));
+
     // One authority selects the nearest eligible player; ties are deterministic.
     assert(SelectNearestTarget({ { 12, 400.0f }, { 81, 100.0f } }) == 81);
     assert(SelectNearestTarget({ { 12, 25.0f }, { 81, 100.0f } }) == 12);

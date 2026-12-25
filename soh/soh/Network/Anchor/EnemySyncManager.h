@@ -99,6 +99,7 @@ class EnemySyncManager {
     bool mPeerRequestedAuthority = false;
     bool mTakeoverSnapshotPending = false;
     uint32_t mAuthorityElectionStartFrame = 0;
+    uint8_t mInitialElectionSnapshotRetries = 0;
     std::atomic_bool mResetRequested = false;
 };
 

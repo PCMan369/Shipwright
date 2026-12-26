@@ -8,8 +8,6 @@ struct EnDekubaba;
 
 typedef void (*EnDekubabaActionFunc)(struct EnDekubaba*, PlayState*);
 
-void EnDekubaba_Lunge(struct EnDekubaba* this, PlayState* play);
-
 typedef enum {
     /* 0 */ DEKUBABA_NORMAL,
     /* 1 */ DEKUBABA_BIG
@@ -35,6 +33,7 @@ typedef struct EnDekubaba {
 #ifdef __cplusplus
 extern "C" {
 #endif
+void EnDekubaba_Lunge(struct EnDekubaba* this, PlayState* play);
 bool EnDekubaba_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint8_t damageEffect,
                                    uint8_t dropFlag);
 int16_t EnDekubaba_GetNetworkActionId(Actor* actor);

@@ -1510,6 +1510,11 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
             entry.sequence = 0;
             entry.epoch = mAreaEpoch;
         }
+        const uint8_t familyValue = state.value("family", static_cast<uint8_t>(EnemySyncFamily::Tektite));
+        if (familyValue < static_cast<uint8_t>(EnemySyncFamily::Tektite) ||
+            familyValue > static_cast<uint8_t>(EnemySyncFamily::Wolfos)) continue;
+        entry.family = static_cast<EnemySyncFamily>(familyValue);
+        entry.variant = state.value("variant", static_cast<int16_t>(entry.variant));
         entry.dynamicSpawn = state.value("dynamicSpawn", entry.dynamicSpawn);
         entry.parentEntityId = state.value("parentEntityId", entry.parentEntityId);
 
@@ -1519,8 +1524,8 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
         entry.latestState = state;
         EnemySyncProtocol::ApplyLifecycle(state.value("defeated", false), state.value("removed", false),
                                           entry.defeated, entry.removed);
-        if (entry.dynamicSpawn && entry.actor == nullptr) SpawnDynamicTektite(entry, state);
-        ApplyTektiteState(entry);
+        if (entry.dynamicSpawn && entry.actor == nullptr) SpawnDynamicActor(entry, state);
+        ApplyState(entry);
 
         // Existing pending hits are retried against the newly elected term.
         for (auto& [requestId, pending] : entry.pendingRequests) {
@@ -1528,7 +1533,7 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
         }
     }
 
-    if (gPlayState != nullptr) RegisterCurrentTektite(gPlayState);
+    if (gPlayState != nullptr) RegisterCurrentEnemies(gPlayState);
 }
 
 
@@ -1551,6 +1556,11 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
 
     Entry& entry = mEntries[entityId];
     entry.entityId = entityId;
+    const uint8_t familyValue = state.value("family", static_cast<uint8_t>(EnemySyncFamily::Tektite));
+    if (familyValue < static_cast<uint8_t>(EnemySyncFamily::Tektite) ||
+        familyValue > static_cast<uint8_t>(EnemySyncFamily::Wolfos)) return;
+    entry.family = static_cast<EnemySyncFamily>(familyValue);
+    entry.variant = state.value("variant", static_cast<int16_t>(entry.variant));
     entry.dynamicSpawn = state.value("dynamicSpawn", entry.dynamicSpawn);
     entry.parentEntityId = state.value("parentEntityId", entry.parentEntityId);
 
@@ -1583,8 +1593,9 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
     mSnapshotReceived = true;
     EnemySyncProtocol::ApplyLifecycle(state.value("defeated", false), state.value("removed", false),
                                       entry.defeated, entry.removed);
-    if (entry.dynamicSpawn && entry.actor == nullptr) SpawnDynamicTektite(entry, state);
-    ApplyTektiteState(entry);
+    if (entry.dynamicSpawn && entry.actor == nullptr) SpawnDynamicActor(entry, state);
+    if (entry.actor == nullptr && gPlayState != nullptr) RegisterCurrentEnemies(gPlayState);
+    ApplyState(entry);
 }
 
 void EnemySyncManager::RememberRequest(Entry& entry, const std::string& requestId, bool accepted) {
@@ -1696,12 +1707,12 @@ void EnemySyncManager::HandlePacket(const std::string& type, const json& payload
                 mAreaEpoch = (static_cast<uint64_t>(Anchor::Instance->ownClientId) << 32) | mEpochCounter;
             }
             if (gPlayState != nullptr) {
-                RegisterCurrentTektite(gPlayState);
+                RegisterCurrentEnemies(gPlayState);
             }
         }
 
         if (!IsCurrentAuthority()) return;
-        RegisterCurrentTektite(gPlayState);
+        RegisterCurrentEnemies(gPlayState);
         SendAreaSnapshot(senderId);
     } else if (type == Anchor::ENEMY_STATE_SNAPSHOT) {
         ApplySnapshot(payload);

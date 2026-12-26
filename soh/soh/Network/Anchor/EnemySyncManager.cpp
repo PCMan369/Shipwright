@@ -661,7 +661,7 @@ bool EnemySyncManager::IsActiveRegisteredTektite(const Actor* actor) const {
            !entry.localDeathStarted;
 }
 
-bool EnemySyncManager::IsActiveTektiteEncounter() const {
+bool EnemySyncManager::IsActiveSharedEnemyEncounter() const {
     if (!IsCurrentAuthority()) return false;
     for (const auto& [entityId, entry] : mEntries) {
         if (entry.actor != nullptr && entry.epoch == mAreaEpoch && !entry.defeated && !entry.removed &&
@@ -690,7 +690,7 @@ bool EnemySyncManager::ShouldDummyAcceptEnemyCollision(uint32_t clientId) const 
     }
 
     return EnemySyncProtocol::ShouldEnableEnemyDamageCollision(
-        IsActiveTektiteEncounter(), IsCurrentAuthority(), IsAreaMember(clientId), dummyAvailable,
+        IsActiveSharedEnemyEncounter(), IsCurrentAuthority(), IsAreaMember(clientId), dummyAvailable,
         selectedForEncounter);
 }
 

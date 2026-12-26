@@ -361,9 +361,18 @@ bool EnemySyncManager::ShouldDummyAcceptEnemyCollision(uint32_t clientId) const 
                          !clientIt->second.isPaused && IsSimulationCandidate(clientId);
     }
 
+    bool selectedForEncounter = false;
+    for (const auto& [entityId, entry] : mEntries) {
+        if (entry.actor != nullptr && entry.epoch == mAreaEpoch && !entry.defeated && !entry.removed &&
+            !entry.localDeathStarted && entry.selectedTargetClientId == clientId) {
+            selectedForEncounter = true;
+            break;
+        }
+    }
+
     return EnemySyncProtocol::ShouldEnableEnemyDamageCollision(
         IsActiveTektiteEncounter(), IsCurrentAuthority(), IsAreaMember(clientId), dummyAvailable,
-        clientId == mSelectedTargetClientId);
+        selectedForEncounter);
 }
 
 bool EnemySyncManager::ShouldSkipTektiteSpawner(const Actor* spawner) const {

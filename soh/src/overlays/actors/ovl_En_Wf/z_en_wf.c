@@ -9,7 +9,6 @@
 #include "overlays/actors/ovl_En_Encount1/z_en_encount1.h"
 #include "objects/object_wf/object_wf.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
-#include "soh/Network/Anchor/EnemySyncManager.h"
 #include "soh/Network/Anchor/EnemySyncHooks.h"
 #include <libultraship/bridge/consolevariablebridge.h>
 

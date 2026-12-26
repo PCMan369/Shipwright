@@ -8,6 +8,8 @@ struct EnDekubaba;
 
 typedef void (*EnDekubabaActionFunc)(struct EnDekubaba*, PlayState*);
 
+void EnDekubaba_Lunge(struct EnDekubaba* this, PlayState* play);
+
 typedef enum {
     /* 0 */ DEKUBABA_NORMAL,
     /* 1 */ DEKUBABA_BIG

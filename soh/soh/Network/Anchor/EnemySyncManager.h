@@ -13,6 +13,13 @@ extern "C" {
 #include "z64.h"
 }
 
+enum class EnemySyncFamily : uint8_t {
+    Unknown = 0,
+    Tektite = 1,
+    DekuBaba = 2,
+    Wolfos = 3,
+};
+
 class EnemySyncManager {
   public:
     static EnemySyncManager& Instance();
@@ -30,6 +37,13 @@ class EnemySyncManager {
     bool ShouldDummyAcceptEnemyCollision(uint32_t clientId) const;
     bool ShouldSkipTektiteSpawner(const Actor* spawner) const;
     void AfterTektiteUpdate(Actor* actor, PlayState* play);
+    bool BeforeActorUpdate(Actor* actor, PlayState* play);
+    bool PrepareActorAITarget(Actor* actor, PlayState* play);
+    void AfterActorUpdate(Actor* actor, PlayState* play);
+    bool IsActiveRegisteredAttacker(const Actor* actor) const;
+    bool ShouldDummyAcceptEnemyCollision(const Actor* actor, uint32_t clientId) const;
+    bool ShouldSkipSpawner(const Actor* spawner) const;
+    Player* GetSelectedPlayer(PlayState* play) const;
 
   private:
     struct PendingDamageRequest {
@@ -40,6 +54,9 @@ class EnemySyncManager {
 
     struct Entry {
         Actor* actor = nullptr;
+        EnemySyncFamily family = EnemySyncFamily::Unknown;
+        int16_t variant = 0;
+        uint32_t selectedTargetClientId = 0;
         std::string entityId;
         uint64_t epoch = 0;
         uint64_t sequence = 0;
@@ -57,6 +74,14 @@ class EnemySyncManager {
 
     void RefreshArea(PlayState* play);
     void RegisterCurrentTektite(PlayState* play);
+    void RegisterCurrentEnemies(PlayState* play);
+    bool RegisterActor(Actor* actor, bool dynamicSpawn, const std::string& parentEntityId);
+    bool SpawnDynamicActor(Entry& entry, const nlohmann::json& state);
+    nlohmann::json BuildState(const Entry& entry) const;
+    void ApplyState(Entry& entry);
+    bool PrepareAITarget(Actor* actor, PlayState* play);
+    bool BeforeActorUpdateInternal(Actor* actor, PlayState* play);
+    void AfterActorUpdateInternal(Actor* actor, PlayState* play);
     uint32_t FindAreaAuthority() const;
     uint32_t FindNextAuthority() const;
     bool IsSimulationCandidate(uint32_t clientId) const;
@@ -92,6 +117,7 @@ class EnemySyncManager {
     uint64_t mNextDynamicEntityId = 0;
     uint32_t mAuthorityClientId = 0;
     uint32_t mSelectedTargetClientId = 0;
+    Player* mSelectedTargetPlayer = nullptr;
     bool mSnapshotRequested = false;
     bool mSnapshotReceived = false;
     uint32_t mSnapshotRequestFrame = 0;
@@ -113,6 +139,11 @@ void EnemySync_TektiteAfterUpdate(Actor* actor, PlayState* play);
 void EnemySync_OnActorKill(Actor* actor);
 void EnemySync_OnActorDestroy(Actor* actor);
 bool EnemySync_ShouldSkipTektiteSpawner(const Actor* spawner);
+bool EnemySync_ShouldSkipSpawner(const Actor* spawner);
+bool EnemySync_BeforeActorUpdate(Actor* actor, PlayState* play);
+bool EnemySync_PrepareActorAITarget(Actor* actor, PlayState* play);
+void EnemySync_AfterActorUpdate(Actor* actor, PlayState* play);
+Player* EnemySync_GetSelectedPlayer(PlayState* play);
 
 #ifdef __cplusplus
 }

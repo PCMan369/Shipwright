@@ -60,6 +60,163 @@ json WriteVec3s(const Vec3s& value) {
     return json::array({ value.x, value.y, value.z });
 }
 
+struct EnemySyncAdapter {
+    EnemySyncFamily family;
+    bool (*matches)(const Actor*, int16_t* variant);
+    bool (*isAttacking)(const Actor*);
+    bool (*collectHit)(Actor*, PlayState*, json& hitContext);
+    void (*clearHit)(Actor*);
+    bool (*applyDamage)(Actor*, PlayState*, const json& payload);
+};
+
+bool MatchTektite(const Actor* actor, int16_t* variant) {
+    if (actor == nullptr || actor->id != ACTOR_EN_TITE || actor->params != TEKTITE_RED) return false;
+    if (variant != nullptr) *variant = TEKTITE_RED;
+    return true;
+}
+
+bool MatchDekuBaba(const Actor* actor, int16_t* variant) {
+    if (actor == nullptr || actor->id != ACTOR_EN_DEKUBABA ||
+        (actor->params != DEKUBABA_NORMAL && actor->params != DEKUBABA_BIG)) return false;
+    if (variant != nullptr) *variant = actor->params;
+    return true;
+}
+
+bool MatchWolfos(const Actor* actor, int16_t* variant) {
+    if (actor == nullptr || actor->id != ACTOR_EN_WF ||
+        (actor->params != WOLFOS_NORMAL && actor->params != WOLFOS_WHITE)) return false;
+    if (variant != nullptr) *variant = actor->params;
+    return true;
+}
+
+bool TektiteIsAttacking(const Actor* actor) {
+    return actor != nullptr && actor->id == ACTOR_EN_TITE &&
+           reinterpret_cast<const EnTite*>(actor)->action >= 6;
+}
+
+bool DekuBabaIsAttacking(const Actor* actor) {
+    return actor != nullptr && actor->id == ACTOR_EN_DEKUBABA &&
+           reinterpret_cast<const EnDekubaba*>(actor)->actionFunc == EnDekubaba_Lunge &&
+           actor->colChkInfo.health > 0;
+}
+
+bool WolfosIsAttacking(const Actor* actor) {
+    return actor != nullptr && actor->id == ACTOR_EN_WF &&
+           reinterpret_cast<const EnWf*>(actor)->slashStatus > 0;
+}
+
+bool TektiteCollectHit(Actor* actor, PlayState*, json&) {
+    return actor != nullptr && actor->id == ACTOR_EN_TITE &&
+           (reinterpret_cast<EnTite*>(actor)->collider.base.acFlags & AC_HIT) != 0;
+}
+
+void TektiteClearHit(Actor* actor) {
+    if (actor == nullptr || actor->id != ACTOR_EN_TITE) return;
+    EnTite* tektite = reinterpret_cast<EnTite*>(actor);
+    tektite->collider.base.acFlags &= ~AC_HIT;
+    actor->colChkInfo.damage = 0;
+    actor->colChkInfo.damageEffect = 0;
+}
+
+bool TektiteApplyDamage(Actor* actor, PlayState* play, const json& payload) {
+    const int damage = payload.value("damage", 0);
+    const int effect = payload.value("damageEffect", -1);
+    if (damage < 0 || damage > 8 || effect < 0 || effect > 255) return false;
+    return EnTite_ApplyNetworkDamage(actor, play, static_cast<int16_t>(damage), static_cast<uint8_t>(effect));
+}
+
+bool DekuBabaCollectHit(Actor* actor, PlayState*, json& hitContext) {
+    if (actor == nullptr || actor->id != ACTOR_EN_DEKUBABA) return false;
+    EnDekubaba* baba = reinterpret_cast<EnDekubaba*>(actor);
+    if ((baba->collider.base.acFlags & AC_HIT) == 0) return false;
+    Actor_SetDropFlagJntSph(actor, &baba->collider, 1);
+    hitContext["dropFlag"] = actor->dropFlag;
+    return true;
+}
+
+void DekuBabaClearHit(Actor* actor) {
+    if (actor == nullptr || actor->id != ACTOR_EN_DEKUBABA) return;
+    EnDekubaba* baba = reinterpret_cast<EnDekubaba*>(actor);
+    baba->collider.base.acFlags &= ~AC_HIT;
+    actor->colChkInfo.damage = 0;
+    actor->colChkInfo.damageEffect = 0;
+}
+
+bool DekuBabaApplyDamage(Actor* actor, PlayState* play, const json& payload) {
+    const int damage = payload.value("damage", 0);
+    const int effect = payload.value("damageEffect", -1);
+    const json hit = payload.value("hitContext", json::object());
+    const int dropFlag = hit.value("dropFlag", actor != nullptr ? actor->dropFlag : 0);
+    if (damage < 0 || damage > 8 || effect < 0 || effect > 255 || dropFlag < 0 || dropFlag > 255) return false;
+    return EnDekubaba_ApplyNetworkDamage(actor, play, static_cast<int16_t>(damage),
+                                         static_cast<uint8_t>(effect), static_cast<uint8_t>(dropFlag));
+}
+
+bool WolfosCollectHit(Actor* actor, PlayState* play, json& hitContext) {
+    if (actor == nullptr || actor->id != ACTOR_EN_WF) return false;
+    EnWf* wolfos = reinterpret_cast<EnWf*>(actor);
+    const bool bodyHit = (wolfos->colliderCylinderBody.base.acFlags & AC_HIT) != 0;
+    const bool tailHit = (wolfos->colliderCylinderTail.base.acFlags & AC_HIT) != 0;
+    const bool attackBounced = (wolfos->colliderSpheres.base.atFlags & AT_BOUNCED) != 0;
+    if (!bodyHit && !tailHit && !attackBounced) return false;
+
+    hitContext["bodyHit"] = bodyHit;
+    hitContext["tailHit"] = tailHit;
+    hitContext["attackBounced"] = attackBounced;
+    Player* localPlayer = play != nullptr ? GET_PLAYER(play) : nullptr;
+    hitContext["hitYaw"] = localPlayer != nullptr
+        ? Actor_WorldYawTowardPoint(actor, &localPlayer->actor.world.pos)
+        : actor->yawTowardsPlayer;
+    return true;
+}
+
+void WolfosClearHit(Actor* actor) {
+    if (actor == nullptr || actor->id != ACTOR_EN_WF) return;
+    EnWf* wolfos = reinterpret_cast<EnWf*>(actor);
+    wolfos->colliderCylinderBody.base.acFlags &= ~AC_HIT;
+    wolfos->colliderCylinderTail.base.acFlags &= ~AC_HIT;
+    wolfos->colliderSpheres.base.atFlags &= ~AT_BOUNCED;
+    actor->colChkInfo.damage = 0;
+    actor->colChkInfo.damageEffect = 0;
+}
+
+bool WolfosApplyDamage(Actor* actor, PlayState* play, const json& payload) {
+    const int damage = payload.value("damage", 0);
+    const int effect = payload.value("damageEffect", -1);
+    const json hit = payload.value("hitContext", json::object());
+    const bool bodyHit = hit.value("bodyHit", false);
+    const bool tailHit = hit.value("tailHit", false);
+    const bool attackBounced = hit.value("attackBounced", false);
+    const int hitYaw = hit.value("hitYaw", actor != nullptr ? actor->yawTowardsPlayer : 0);
+    if (damage < 0 || damage > 8 || effect < 0 || effect > 255 || hitYaw < -32768 || hitYaw > 32767 ||
+        (!bodyHit && !tailHit && !attackBounced)) return false;
+    return EnWf_ApplyNetworkDamage(actor, play, static_cast<int16_t>(damage), static_cast<uint8_t>(effect),
+                                   bodyHit, tailHit, static_cast<int16_t>(hitYaw), attackBounced);
+}
+
+const EnemySyncAdapter kEnemyAdapters[] = {
+    { EnemySyncFamily::Tektite, MatchTektite, TektiteIsAttacking, TektiteCollectHit, TektiteClearHit,
+      TektiteApplyDamage },
+    { EnemySyncFamily::DekuBaba, MatchDekuBaba, DekuBabaIsAttacking, DekuBabaCollectHit, DekuBabaClearHit,
+      DekuBabaApplyDamage },
+    { EnemySyncFamily::Wolfos, MatchWolfos, WolfosIsAttacking, WolfosCollectHit, WolfosClearHit,
+      WolfosApplyDamage },
+};
+
+const EnemySyncAdapter* FindEnemyAdapter(const Actor* actor, int16_t* variant = nullptr) {
+    for (const EnemySyncAdapter& adapter : kEnemyAdapters) {
+        if (adapter.matches(actor, variant)) return &adapter;
+    }
+    return nullptr;
+}
+
+const EnemySyncAdapter* FindEnemyAdapter(EnemySyncFamily family) {
+    for (const EnemySyncAdapter& adapter : kEnemyAdapters) {
+        if (adapter.family == family) return &adapter;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 EnemySyncManager& EnemySyncManager::Instance() {

@@ -190,14 +190,14 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
         actor->flags |= ACTOR_FLAG_LOCK_ON_DISABLED;
     }
 
-    // Only the registered shared Tektite may forward enemy damage to a remote player.
-    // Read the attacker's actual toucher data: the dummy's weapon damage table is
-    // intended for PvP weapons and maps the Tektite's damage flags to zero damage.
+    // Only a registered shared enemy in its active attack state may forward damage.
+    // Read the attacker's actual toucher data: the dummy's PvP damage table must not
+    // reinterpret native enemy touch flags.
     if (player->cylinder.base.acFlags & AC_HIT) {
         const bool registeredTektiteHit =
             !client.isPaused &&
-            EnemySyncManager::Instance().IsActiveRegisteredTektite(player->cylinder.base.ac) &&
-            EnemySyncManager::Instance().ShouldDummyAcceptEnemyCollision(client.clientId);
+            EnemySyncManager::Instance().IsActiveRegisteredAttacker(player->cylinder.base.ac) &&
+            EnemySyncManager::Instance().ShouldDummyAcceptEnemyCollision(player->cylinder.base.ac, client.clientId);
         const ColliderInfo* attackInfo = player->cylinder.info.acHitInfo;
         if (registeredTektiteHit && attackInfo != nullptr && player->invincibilityTimer == 0) {
             const ColliderTouch& toucher = attackInfo->toucher;

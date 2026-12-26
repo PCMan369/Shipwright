@@ -761,7 +761,7 @@ bool EnemySyncManager::RegisterActor(Actor* actor, bool dynamicSpawn, const std:
 
 bool EnemySyncManager::SpawnDynamicActor(Entry& entry, const json& state) {
     if (entry.family == EnemySyncFamily::Tektite) return SpawnDynamicTektite(entry, state);
-    if (entry.family != EnemySyncFamily::Wolfos || !IsCurrentAuthority() && !mSnapshotReceived ||
+    if (entry.family != EnemySyncFamily::Wolfos || (!IsCurrentAuthority() && !mSnapshotReceived) ||
         gPlayState == nullptr || entry.parentEntityId.empty()) return false;
 
     Actor* parentActor = nullptr;

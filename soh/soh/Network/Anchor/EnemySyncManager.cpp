@@ -165,6 +165,10 @@ bool WolfosCollectHit(Actor* actor, PlayState* play, json& hitContext) {
     hitContext["bodyHit"] = bodyHit;
     hitContext["tailHit"] = tailHit;
     hitContext["attackBounced"] = attackBounced;
+    if (bodyHit || tailHit) {
+        Actor_SetDropFlag(actor, &wolfos->colliderCylinderBody.info, 1);
+        hitContext["dropFlag"] = actor->dropFlag;
+    }
     Player* localPlayer = play != nullptr ? GET_PLAYER(play) : nullptr;
     hitContext["hitYaw"] = localPlayer != nullptr
         ? Actor_WorldYawTowardPoint(actor, &localPlayer->actor.world.pos)
@@ -191,10 +195,12 @@ bool WolfosApplyDamage(Actor* actor, PlayState* play, const json& payload) {
     const bool tailHit = hit.value("tailHit", false);
     const bool attackBounced = hit.value("attackBounced", false);
     const int hitYaw = hit.value("hitYaw", actor != nullptr ? actor->yawTowardsPlayer : 0);
+    const int dropFlag = hit.value("dropFlag", actor != nullptr ? actor->dropFlag : 0);
     if (damage < 0 || damage > 8 || effect < 0 || effect > 255 || hitYaw < -32768 || hitYaw > 32767 ||
-        (!bodyHit && !tailHit && !attackBounced)) return false;
+        dropFlag < 0 || dropFlag > 255 || (!bodyHit && !tailHit && !attackBounced)) return false;
     return EnWf_ApplyNetworkDamage(actor, play, static_cast<int16_t>(damage), static_cast<uint8_t>(effect),
-                                   bodyHit, tailHit, static_cast<int16_t>(hitYaw), attackBounced);
+                                   bodyHit, tailHit, static_cast<int16_t>(hitYaw), attackBounced,
+                                   static_cast<uint8_t>(dropFlag));
 }
 
 void CaptureSkelAnimationState(json& state, const SkelAnime& skelAnime) {

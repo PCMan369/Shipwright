@@ -1596,7 +1596,7 @@ bool EnWf_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint
     EnWf* this = (EnWf*)actor;
 
     if (attackBounced) {
-        this->colliderSpheres.base.atFlags |= AT_BOUNCED;
+        this->colliderSpheres.base.acFlags |= AC_BOUNCED;
         return true;
     }
     if (!bodyHit && !tailHit) return false;

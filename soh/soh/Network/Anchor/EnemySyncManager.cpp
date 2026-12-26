@@ -178,7 +178,7 @@ void WolfosClearHit(Actor* actor) {
     wolfos->colliderCylinderBody.base.acFlags &= ~AC_HIT;
     wolfos->colliderCylinderTail.base.acFlags &= ~AC_HIT;
     wolfos->colliderSpheres.base.acFlags &= ~AC_BOUNCED;
-    wolfos->colliderSpheres.base.atFlags &= ~AT_HIT;
+    wolfos->colliderSpheres.base.atFlags &= ~(AT_HIT | AT_BOUNCED);
     actor->colChkInfo.damage = 0;
     actor->colChkInfo.damageEffect = 0;
 }
@@ -358,7 +358,7 @@ bool ApplyWolfosState(Actor* actor, const json& state, bool rebuildUpdateFunc) {
     wolfos->colliderSpheres.base.acFlags &= ~(AC_HIT | AC_BOUNCED);
     wolfos->colliderCylinderBody.base.acFlags &= ~AC_HIT;
     wolfos->colliderCylinderTail.base.acFlags &= ~AC_HIT;
-    wolfos->colliderSpheres.base.atFlags &= ~AT_HIT;
+    wolfos->colliderSpheres.base.atFlags &= ~(AT_HIT | AT_BOUNCED);
     return true;
 }
 

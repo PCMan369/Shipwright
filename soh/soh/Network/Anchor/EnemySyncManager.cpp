@@ -939,9 +939,13 @@ void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
             if (child->id == ACTOR_EN_TITE && child->params == TEKTITE_RED && child->parent != nullptr &&
                 !GetSpawnerEntityId(child->parent).empty() && mActorToEntity.find(child) == mActorToEntity.end()) {
                 EnEncount1* parent = reinterpret_cast<EnEncount1*>(child->parent);
+                const bool countersAlreadySynchronized =
+                    HasAuthoritativeSpawnerCounters(GetSpawnerEntityId(child->parent));
                 child->parent = nullptr;
-                if (parent->curNumSpawn > 0) parent->curNumSpawn--;
-                if (parent->totalNumSpawn > 0) parent->totalNumSpawn--;
+                if (!countersAlreadySynchronized) {
+                    if (parent->curNumSpawn > 0) parent->curNumSpawn--;
+                    if (parent->totalNumSpawn > 0) parent->totalNumSpawn--;
+                }
                 Actor_Kill(child);
             }
             child = next;

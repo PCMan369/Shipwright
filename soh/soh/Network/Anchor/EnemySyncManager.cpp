@@ -1677,7 +1677,45 @@ void EnemySyncManager::RetryPendingDamageRequests(Entry& entry, uint32_t current
 }
 
 void EnemySyncManager::HandleDamageRequest(const json& payload) {
-    if (!IsCurrentAuthority() || gPlayState == nullptr ||
+    if (!payload.is_object() || !IsCurrentAuthority() || gPlayState == nullptr) return;
+
+    auto integerInRange = [](const json& object, const char* key, int64_t minimum, int64_t maximum,
+                             bool required) {
+        const auto it = object.find(key);
+        if (it == object.end()) return !required;
+        if (!it->is_number_integer()) return false;
+        if (it->is_number_unsigned()) {
+            const uint64_t value = it->get<uint64_t>();
+            return minimum >= 0 && value <= static_cast<uint64_t>(maximum);
+        }
+        const int64_t value = it->get<int64_t>();
+        return value >= minimum && value <= maximum;
+    };
+    auto stringField = [](const json& object, const char* key) {
+        const auto it = object.find(key);
+        return it != object.end() && it->is_string();
+    };
+
+    // Reject malformed values before nlohmann::json::value() performs typed reads.
+    if (!integerInRange(payload, "clientId", 1, std::numeric_limits<uint32_t>::max(), true) ||
+        !integerInRange(payload, "scene", std::numeric_limits<int16_t>::min(),
+                        std::numeric_limits<int16_t>::max(), true) ||
+        !integerInRange(payload, "room", std::numeric_limits<int8_t>::min(),
+                        std::numeric_limits<int8_t>::max(), true) ||
+        !integerInRange(payload, "epoch", 1, std::numeric_limits<int64_t>::max(), true) ||
+        !integerInRange(payload, "authorityTerm", 1, std::numeric_limits<int64_t>::max(), true) ||
+        !stringField(payload, "entityId") || !stringField(payload, "requestId") ||
+        !integerInRange(payload, "family", 1, 3, true) ||
+        !integerInRange(payload, "variant", std::numeric_limits<int16_t>::min(),
+                        std::numeric_limits<int16_t>::max(), true) ||
+        !integerInRange(payload, "damage", 0, 8, true) ||
+        !integerInRange(payload, "damageEffect", 0, 255, true) ||
+        !payload.contains("hitContext") || !payload["hitContext"].is_object()) {
+        return;
+    }
+
+    const uint32_t senderId = payload.value("clientId", static_cast<uint32_t>(0));
+    if (senderId == 0 || senderId == Anchor::Instance->ownClientId || !IsSimulationCandidate(senderId) ||
         payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
         payload.value("room", static_cast<int8_t>(-1)) != mRoom ||
         payload.value("epoch", static_cast<uint64_t>(0)) != mAreaEpoch ||
@@ -1685,13 +1723,37 @@ void EnemySyncManager::HandleDamageRequest(const json& payload) {
         return;
     }
 
-    const uint32_t senderId = payload.value("clientId", static_cast<uint32_t>(0));
-    if (senderId == 0 || senderId == Anchor::Instance->ownClientId || !IsSimulationCandidate(senderId)) return;
-
     const std::string entityId = payload.value("entityId", std::string());
     const std::string requestId = payload.value("requestId", std::string());
+    if (entityId.empty() || entityId.size() > 160 || requestId.empty() || requestId.size() > 128) return;
+
+    const uint8_t familyValue = payload.value("family", static_cast<uint8_t>(EnemySyncFamily::Tektite));
+    const int16_t variant = payload.value("variant", static_cast<int16_t>(0));
+    const int damage = payload.value("damage", 0);
+    const int effect = payload.value("damageEffect", -1);
+    const json& hitContext = payload["hitContext"];
+
+    if (!EnemySyncProtocol::IsSupportedEnemyVariant(familyValue, variant)) return;
+    if (familyValue == static_cast<uint8_t>(EnemySyncFamily::DekuBaba) &&
+        !integerInRange(hitContext, "dropFlag", 0, 255, true)) return;
+    if (familyValue == static_cast<uint8_t>(EnemySyncFamily::Wolfos)) {
+        if (!integerInRange(hitContext, "hitYaw", std::numeric_limits<int16_t>::min(),
+                            std::numeric_limits<int16_t>::max(), true)) return;
+        const auto boolField = [&](const char* key) {
+            const auto it = hitContext.find(key);
+            return it != hitContext.end() && it->is_boolean();
+        };
+        if (!boolField("bodyHit") || !boolField("tailHit") || !boolField("attackBounced") ||
+            !integerInRange(hitContext, "dropFlag", 0, 255,
+                            hitContext.value("bodyHit", false) || hitContext.value("tailHit", false)) ||
+            (!hitContext.value("bodyHit", false) && !hitContext.value("tailHit", false) &&
+             !hitContext.value("attackBounced", false))) {
+            return;
+        }
+    }
+
     auto it = mEntries.find(entityId);
-    if (it == mEntries.end() || requestId.empty()) return;
+    if (it == mEntries.end()) return;
 
     Entry& entry = it->second;
     bool previousAccepted = false;
@@ -1700,25 +1762,16 @@ void EnemySyncManager::HandleDamageRequest(const json& payload) {
         return;
     }
 
-    const uint8_t familyValue = payload.value("family", static_cast<uint8_t>(EnemySyncFamily::Tektite));
-    const int16_t variant = payload.value("variant", entry.variant);
-    const int damage = payload.value("damage", 0);
-    const int effect = payload.value("damageEffect", -1);
-    const json hitContext = payload.value("hitContext", json::object());
     const EnemySyncAdapter* adapter = FindEnemyAdapter(entry.family);
     if (entry.defeated || entry.removed || entry.epoch != mAreaEpoch || entry.actor == nullptr ||
-        !EnemySyncProtocol::IsSupportedEnemyVariant(familyValue, variant) ||
         familyValue != static_cast<uint8_t>(entry.family) || variant != entry.variant || adapter == nullptr ||
-        adapter->applyDamage == nullptr || damage < 0 || damage > 8 || effect < 0 || effect > 255 ||
-        !hitContext.is_object()) {
+        adapter->applyDamage == nullptr) {
         RememberRequest(entry, requestId, false);
         SendStateUpdate(entry, requestId, false);
         return;
     }
 
-    json damagePayload = payload;
-    damagePayload["hitContext"] = hitContext;
-    const bool accepted = adapter->applyDamage(entry.actor, gPlayState, damagePayload);
+    const bool accepted = adapter->applyDamage(entry.actor, gPlayState, payload);
     RememberRequest(entry, requestId, accepted);
 
     if (accepted && entry.actor->colChkInfo.health == 0) entry.defeated = true;

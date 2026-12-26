@@ -245,6 +245,7 @@ json CaptureDekuBabaState(const Actor* actor) {
     state["animationId"] = EnDekubaba_GetNetworkAnimationId(const_cast<Actor*>(actor));
     state["timer"] = baba->timer;
     state["targetSwayAngle"] = baba->targetSwayAngle;
+    state["size"] = baba->size;
     state["stemSectionAngles"] = json::array();
     for (int i = 0; i < 3; ++i) state["stemSectionAngles"].push_back(baba->stemSectionAngle[i]);
     state["colliderAcFlags"] = baba->collider.base.acFlags & (AC_ON | AC_HARD);
@@ -271,6 +272,7 @@ bool ApplyDekuBabaState(Actor* actor, const json& state, bool rebuildUpdateFunc)
     EnDekubaba* baba = reinterpret_cast<EnDekubaba*>(actor);
     baba->timer = state.value("timer", baba->timer);
     baba->targetSwayAngle = state.value("targetSwayAngle", baba->targetSwayAngle);
+    baba->size = state.value("size", baba->size);
     if (state.contains("stemSectionAngles") && state["stemSectionAngles"].is_array() &&
         state["stemSectionAngles"].size() == 3) {
         for (int i = 0; i < 3; ++i) baba->stemSectionAngle[i] = state["stemSectionAngles"][i].get<int16_t>();

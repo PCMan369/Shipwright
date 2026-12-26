@@ -11,6 +11,8 @@
 #include "soh/ObjectExtension/ActorListIndex.h"
 #include "soh/ObjectExtension/ObjectExtension.h"
 #include "src/overlays/actors/ovl_En_Tite/z_en_tite.h"
+#include "src/overlays/actors/ovl_En_Dekubaba/z_en_dekubaba.h"
+#include "src/overlays/actors/ovl_En_Wf/z_en_wf.h"
 #include "src/overlays/actors/ovl_En_Encount1/z_en_encount1.h"
 
 extern "C" {
@@ -98,6 +100,7 @@ void EnemySyncManager::Reset() {
     mNextDynamicEntityId = 0;
     mAuthorityClientId = 0;
     mSelectedTargetClientId = 0;
+    mSelectedTargetPlayer = nullptr;
     mTakeoverSnapshotPending = false;
     mSnapshotRequested = false;
     mSnapshotReceived = false;
@@ -193,7 +196,7 @@ std::string EnemySyncManager::GetSpawnerEntityId(const Actor* actor) const {
     const int16_t actorListIndex = GetActorListIndex(actor);
     if (actorListIndex < 0) return {};
     const EnEncount1* spawner = reinterpret_cast<const EnEncount1*>(actor);
-    if (spawner->spawnType != SPAWNER_TEKTITE) return {};
+    if (spawner->spawnType != SPAWNER_TEKTITE && spawner->spawnType != SPAWNER_WOLFOS) return {};
     return EnemySyncProtocol::MakeStaticEntityId(mScene, mRoom, actorListIndex, actor->id, actor->params);
 }
 
@@ -1124,22 +1127,36 @@ void EnemySyncManager::SendDamageRequest(Entry& entry, Actor* actor) {
     Anchor::Instance->SendJsonToRemote(payload);
 }
 
-bool EnemySyncManager::PrepareTektiteAITarget(Actor* actor, PlayState* play) {
-    if (actor == nullptr || play == nullptr || Anchor::Instance == nullptr || !IsCurrentAuthority() ||
-        mActorToEntity.find(actor) == mActorToEntity.end()) {
+bool EnemySyncManager::PrepareAITarget(Actor* actor, PlayState* play) {
+    if (actor == nullptr || play == nullptr || Anchor::Instance == nullptr || !IsCurrentAuthority()) {
+        mSelectedTargetPlayer = GET_PLAYER(play);
+        return false;
+    }
+
+    const auto actorIt = mActorToEntity.find(actor);
+    if (actorIt == mActorToEntity.end()) {
+        mSelectedTargetPlayer = GET_PLAYER(play);
+        return false;
+    }
+    auto entryIt = mEntries.find(actorIt->second);
+    if (entryIt == mEntries.end()) {
+        mSelectedTargetPlayer = GET_PLAYER(play);
         return false;
     }
 
     Player* localPlayer = GET_PLAYER(play);
     if (localPlayer == nullptr) {
+        mSelectedTargetPlayer = nullptr;
+        mSelectedTargetClientId = 0;
         return false;
     }
 
     std::vector<EnemySyncProtocol::TargetCandidate> candidates;
+    std::unordered_map<uint32_t, Player*> targetPlayers;
     std::unordered_map<uint32_t, Vec3f> targetPositions;
 
-    auto addCandidate = [&](uint32_t clientId, const Vec3f& position) {
-        if (clientId == 0 || !std::isfinite(position.x) || !std::isfinite(position.y) ||
+    auto addCandidate = [&](uint32_t clientId, Player* target, const Vec3f& position) {
+        if (clientId == 0 || target == nullptr || !std::isfinite(position.x) || !std::isfinite(position.y) ||
             !std::isfinite(position.z)) {
             return;
         }
@@ -1148,55 +1165,169 @@ bool EnemySyncManager::PrepareTektiteAITarget(Actor* actor, PlayState* play) {
         const f32 dy = position.y - actor->world.pos.y;
         const f32 dz = position.z - actor->world.pos.z;
         const f32 distanceSquared = (dx * dx) + (dy * dy) + (dz * dz);
-        if (!std::isfinite(distanceSquared)) {
-            return;
-        }
+        if (!std::isfinite(distanceSquared)) return;
 
         candidates.push_back({ clientId, distanceSquared });
+        targetPlayers.emplace(clientId, target);
         targetPositions.emplace(clientId, position);
     };
 
     const uint32_t ownClientId = Anchor::Instance->ownClientId;
     if ((localPlayer->stateFlags1 & PLAYER_STATE1_DEAD) == 0) {
-        addCandidate(ownClientId, localPlayer->actor.world.pos);
+        addCandidate(ownClientId, localPlayer, localPlayer->actor.world.pos);
     }
 
     bool hasRemotePlayerInArea = false;
-    // Remote PLAYER_UPDATE positions are already maintained on the game thread.
-    // Only include players with a live dummy actor in this exact team/scene/room.
     for (const auto& [clientId, client] : Anchor::Instance->clients) {
         if (clientId == ownClientId || !IsSimulationCandidate(clientId) || client.player == nullptr ||
             client.player->actor.update == nullptr || (client.stateFlags1 & PLAYER_STATE1_DEAD) != 0) {
             continue;
         }
 
-        addCandidate(clientId, client.posRot.pos);
+        addCandidate(clientId, client.player, client.posRot.pos);
         hasRemotePlayerInArea = true;
     }
 
-    // No teammate is participating in this area's shared encounter. Keep the
-    // engine's native local-player metrics untouched for exact single-player
-    // behavior, including an Anchor session with only one player in the room.
-    // A single remote teammate is sufficient; nobody else must join the fight.
+    // With no remote participant, retain native local-player metrics and behavior.
     if (!hasRemotePlayerInArea) {
         mSelectedTargetClientId = ownClientId;
+        mSelectedTargetPlayer = localPlayer;
+        entryIt->second.selectedTargetClientId = ownClientId;
         return false;
     }
 
     const uint32_t targetClientId = EnemySyncProtocol::SelectNearestTarget(candidates);
     const auto targetIt = targetPositions.find(targetClientId);
-    if (targetClientId == 0 || targetIt == targetPositions.end()) {
+    const auto playerIt = targetPlayers.find(targetClientId);
+    if (targetClientId == 0 || targetIt == targetPositions.end() || playerIt == targetPlayers.end()) {
         mSelectedTargetClientId = 0;
+        mSelectedTargetPlayer = localPlayer;
+        entryIt->second.selectedTargetClientId = 0;
         return false;
     }
 
     mSelectedTargetClientId = targetClientId;
-    Vec3f targetPosition = targetIt->second;
-    actor->xzDistToPlayer = Actor_WorldDistXZToPoint(actor, &targetPosition);
-    actor->yDistToPlayer = targetPosition.y - actor->world.pos.y;
-    actor->xyzDistToPlayerSq = SQ(actor->xzDistToPlayer) + SQ(actor->yDistToPlayer);
-    actor->yawTowardsPlayer = Actor_WorldYawTowardPoint(actor, &targetPosition);
-    return true;
+    mSelectedTargetPlayer = playerIt->second;
+    entryIt->second.selectedTargetClientId = targetClientId;
+
+    if (targetClientId != ownClientId) {
+        Vec3f targetPosition = targetIt->second;
+        actor->xzDistToPlayer = Actor_WorldDistXZToPoint(actor, &targetPosition);
+        actor->yDistToPlayer = targetPosition.y - actor->world.pos.y;
+        actor->xyzDistToPlayerSq = SQ(actor->xzDistToPlayer) + SQ(actor->yDistToPlayer);
+        actor->yawTowardsPlayer = Actor_WorldYawTowardPoint(actor, &targetPosition);
+    }
+    return targetClientId != ownClientId;
+}
+
+bool EnemySyncManager::PrepareTektiteAITarget(Actor* actor, PlayState* play) {
+    return PrepareAITarget(actor, play);
+}
+
+Player* EnemySyncManager::GetSelectedPlayer(PlayState* play) const {
+    return mSelectedTargetPlayer != nullptr ? mSelectedTargetPlayer : (play != nullptr ? GET_PLAYER(play) : nullptr);
+}
+
+bool EnemySyncManager::IsActiveRegisteredAttacker(const Actor* actor) const {
+    if (actor == nullptr || Anchor::Instance == nullptr || !Anchor::Instance->isConnected ||
+        !IsCurrentAuthority() || mAreaEpoch == 0 || mRoom < 0) return false;
+
+    const auto actorIt = mActorToEntity.find(actor);
+    if (actorIt == mActorToEntity.end()) return false;
+    const auto entryIt = mEntries.find(actorIt->second);
+    if (entryIt == mEntries.end()) return false;
+
+    const Entry& entry = entryIt->second;
+    if (entry.actor != actor || entry.epoch != mAreaEpoch || entry.defeated || entry.removed ||
+        entry.localDeathStarted) return false;
+
+    switch (entry.family) {
+        case EnemySyncFamily::Tektite:
+            return actor->id == ACTOR_EN_TITE &&
+                   reinterpret_cast<const EnTite*>(actor)->action >= 6;
+        case EnemySyncFamily::DekuBaba:
+            return actor->id == ACTOR_EN_DEKUBABA &&
+                   reinterpret_cast<const EnDekubaba*>(actor)->actionFunc != nullptr &&
+                   reinterpret_cast<const EnDekubaba*>(actor)->collider.base.atFlags != 0 &&
+                   reinterpret_cast<const EnDekubaba*>(actor)->actor.colChkInfo.health > 0;
+        case EnemySyncFamily::Wolfos:
+            return actor->id == ACTOR_EN_WF && reinterpret_cast<const EnWf*>(actor)->slashStatus > 0;
+        default:
+            return false;
+    }
+}
+
+bool EnemySyncManager::ShouldDummyAcceptEnemyCollision(const Actor* actor, uint32_t clientId) const {
+    bool dummyAvailable = false;
+    if (Anchor::Instance != nullptr) {
+        const auto clientIt = Anchor::Instance->clients.find(clientId);
+        dummyAvailable = clientIt != Anchor::Instance->clients.end() && clientIt->second.player != nullptr &&
+                         clientIt->second.player->actor.update != nullptr &&
+                         (clientIt->second.stateFlags1 & PLAYER_STATE1_DEAD) == 0 &&
+                         !clientIt->second.isPaused && IsSimulationCandidate(clientId);
+    }
+
+    uint32_t targetClientId = 0;
+    const auto actorIt = mActorToEntity.find(actor);
+    if (actorIt != mActorToEntity.end()) {
+        const auto entryIt = mEntries.find(actorIt->second);
+        if (entryIt != mEntries.end()) targetClientId = entryIt->second.selectedTargetClientId;
+    }
+
+    return EnemySyncProtocol::ShouldEnableEnemyDamageCollision(
+        IsActiveRegisteredAttacker(actor), IsCurrentAuthority(), IsAreaMember(clientId), dummyAvailable,
+        clientId == targetClientId);
+}
+
+bool EnemySyncManager::BeforeActorUpdate(Actor* actor, PlayState* play) {
+    return BeforeActorUpdateInternal(actor, play);
+}
+
+void EnemySyncManager::AfterActorUpdate(Actor* actor, PlayState* play) {
+    AfterActorUpdateInternal(actor, play);
+}
+
+bool EnemySyncManager::PrepareActorAITarget(Actor* actor, PlayState* play) {
+    return PrepareAITarget(actor, play);
+}
+
+bool EnemySyncManager::ShouldSkipSpawner(const Actor* spawner) const {
+    if (Anchor::Instance == nullptr || !Anchor::Instance->isConnected || !Anchor::Instance->IsSaveLoaded() ||
+        GetSpawnerEntityId(spawner).empty()) return false;
+
+    bool hasOtherAreaMember = false;
+    const uint32_t ownId = Anchor::Instance->ownClientId;
+    for (const auto& clientEntry : Anchor::Instance->clients) {
+        if (clientEntry.first != ownId && IsAreaMember(clientEntry.first)) {
+            hasOtherAreaMember = true;
+            break;
+        }
+    }
+    if (!hasOtherAreaMember) return false;
+
+    if (mAuthorityClientId == 0) return FindAreaAuthority() != ownId;
+    return mAuthorityClientId != ownId || Anchor::Instance->isPaused;
+}
+
+bool EnemySyncManager::BeforeActorUpdateInternal(Actor* actor, PlayState* play) {
+    const auto actorIt = mActorToEntity.find(actor);
+    if (actorIt != mActorToEntity.end()) {
+        const auto entryIt = mEntries.find(actorIt->second);
+        if (entryIt != mEntries.end() && entryIt->second.family == EnemySyncFamily::Tektite) {
+            return BeforeTektiteUpdate(actor, play);
+        }
+    }
+    return false;
+}
+
+void EnemySyncManager::AfterActorUpdateInternal(Actor* actor, PlayState* play) {
+    const auto actorIt = mActorToEntity.find(actor);
+    if (actorIt != mActorToEntity.end()) {
+        const auto entryIt = mEntries.find(actorIt->second);
+        if (entryIt != mEntries.end() && entryIt->second.family == EnemySyncFamily::Tektite) {
+            AfterTektiteUpdate(actor, play);
+        }
+    }
 }
 
 bool EnemySyncManager::BeforeTektiteUpdate(Actor* actor, PlayState* play) {

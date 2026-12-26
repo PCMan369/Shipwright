@@ -531,6 +531,21 @@ std::string EnemySyncManager::GetSpawnerEntityId(const Actor* actor) const {
     return EnemySyncProtocol::MakeStaticEntityId(mScene, mRoom, actorListIndex, actor->id, actor->params);
 }
 
+bool EnemySyncManager::HasAuthoritativeSpawnerCounters(const std::string& parentEntityId) const {
+    if (parentEntityId.empty()) return false;
+    for (const auto& [entityId, entry] : mEntries) {
+        if (!entry.dynamicSpawn || entry.parentEntityId != parentEntityId || entry.latestState.is_null() ||
+            !entry.latestState.is_object()) {
+            continue;
+        }
+        if (entry.latestState.contains("spawnerCurNumSpawn") &&
+            entry.latestState.contains("spawnerTotalNumSpawn")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool EnemySyncManager::RegisterTektite(Actor* actor, bool dynamicSpawn, const std::string& parentEntityId) {
     if (actor == nullptr || actor->id != ACTOR_EN_TITE || actor->params != TEKTITE_RED ||
         (actor->room != mRoom && actor->room != -1)) return false;

@@ -1013,7 +1013,7 @@ json EnemySyncManager::BuildCommonState(const Entry& entry) const {
         state["family"] = static_cast<uint8_t>(entry.family);
         state["variant"] = entry.variant;
         state["epoch"] = mAreaEpoch;
-        state["sequence"] = entry.sequence + 1;
+        state["sequence"] = entry.sequence;
         state["defeated"] = entry.defeated;
         state["removed"] = entry.removed;
         state["dynamicSpawn"] = entry.dynamicSpawn;
@@ -1027,7 +1027,7 @@ json EnemySyncManager::BuildCommonState(const Entry& entry) const {
     state["family"] = static_cast<uint8_t>(entry.family);
     state["variant"] = entry.variant;
     state["epoch"] = mAreaEpoch;
-    state["sequence"] = entry.sequence + 1;
+    state["sequence"] = entry.sequence;
     state["defeated"] = entry.defeated;
     state["removed"] = entry.removed;
     state["dynamicSpawn"] = entry.dynamicSpawn;

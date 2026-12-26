@@ -194,12 +194,12 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
     // Read the attacker's actual toucher data: the dummy's PvP damage table must not
     // reinterpret native enemy touch flags.
     if (player->cylinder.base.acFlags & AC_HIT) {
-        const bool registeredTektiteHit =
+        const bool registeredEnemyHit =
             !client.isPaused &&
             EnemySyncManager::Instance().IsActiveRegisteredAttacker(player->cylinder.base.ac) &&
             EnemySyncManager::Instance().ShouldDummyAcceptEnemyCollision(player->cylinder.base.ac, client.clientId);
         const ColliderInfo* attackInfo = player->cylinder.info.acHitInfo;
-        if (registeredTektiteHit && attackInfo != nullptr && player->invincibilityTimer == 0) {
+        if (registeredEnemyHit && attackInfo != nullptr && player->invincibilityTimer == 0) {
             const ColliderTouch& toucher = attackInfo->toucher;
             int damage = static_cast<int>(toucher.damage) - player->cylinder.info.bumper.defense;
             if (damage < 0) {

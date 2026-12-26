@@ -1491,3 +1491,23 @@ extern "C" void EnemySync_OnActorDestroy(Actor* actor) {
 extern "C" bool EnemySync_ShouldSkipTektiteSpawner(const Actor* spawner) {
     return EnemySyncManager::Instance().ShouldSkipTektiteSpawner(spawner);
 }
+
+extern "C" bool EnemySync_ShouldSkipSpawner(const Actor* spawner) {
+    return EnemySyncManager::Instance().ShouldSkipSpawner(spawner);
+}
+
+extern "C" bool EnemySync_BeforeActorUpdate(Actor* actor, PlayState* play) {
+    return EnemySyncManager::Instance().BeforeActorUpdate(actor, play);
+}
+
+extern "C" bool EnemySync_PrepareActorAITarget(Actor* actor, PlayState* play) {
+    return EnemySyncManager::Instance().PrepareActorAITarget(actor, play);
+}
+
+extern "C" void EnemySync_AfterActorUpdate(Actor* actor, PlayState* play) {
+    EnemySyncManager::Instance().AfterActorUpdate(actor, play);
+}
+
+extern "C" Player* EnemySync_GetSelectedPlayer(PlayState* play) {
+    return EnemySyncManager::Instance().GetSelectedPlayer(play);
+}

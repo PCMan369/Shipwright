@@ -3,6 +3,7 @@
 #include "objects/gameplay_keep/gameplay_keep.h"
 #include "overlays/effects/ovl_Effect_Ss_Hahen/z_eff_ss_hahen.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
+#include "soh/Network/Anchor/EnemySyncManager.h"
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE)
 
@@ -1315,6 +1316,95 @@ void EnDekubaba_Draw(Actor* thisx, PlayState* play) {
     }
 
     CLOSE_DISPS(play->state.gfxCtx);
+}
+
+/* Network adapter helpers. Only stable local IDs cross the wire; no function pointers. */
+static EnDekubabaActionFunc EnDekubaba_NetworkActionFromId(int16_t actionId) {
+    static EnDekubabaActionFunc actions[] = {
+        EnDekubaba_Wait, EnDekubaba_Grow, EnDekubaba_Retract, EnDekubaba_DecideLunge,
+        EnDekubaba_Lunge, EnDekubaba_PrepareLunge, EnDekubaba_PullBack, EnDekubaba_Recover,
+        EnDekubaba_Hit, EnDekubaba_StunnedVertical, EnDekubaba_Sway, EnDekubaba_PrunedSomersault,
+        EnDekubaba_ShrinkDie, EnDekubaba_DeadStickDrop,
+    };
+    if (actionId < 0 || actionId >= (int16_t)ARRAY_COUNT(actions)) return NULL;
+    return actions[actionId];
+}
+
+static AnimationHeader* EnDekubaba_NetworkAnimationFromId(int16_t animationId) {
+    switch (animationId) {
+        case 0: return &gDekuBabaFastChompAnim;
+        case 1: return &gDekuBabaPauseChompAnim;
+        default: return NULL;
+    }
+}
+
+int16_t EnDekubaba_GetNetworkActionId(Actor* actor) {
+    if (actor == NULL || actor->id != ACTOR_EN_DEKUBABA) return -1;
+    EnDekubaba* this = (EnDekubaba*)actor;
+    for (int16_t id = 0; id < 14; ++id) {
+        if (EnDekubaba_NetworkActionFromId(id) == this->actionFunc) return id;
+    }
+    return -1;
+}
+
+int16_t EnDekubaba_GetNetworkAnimationId(Actor* actor) {
+    if (actor == NULL || actor->id != ACTOR_EN_DEKUBABA) return -1;
+    EnDekubaba* this = (EnDekubaba*)actor;
+    for (int16_t id = 0; id < 2; ++id) {
+        if (EnDekubaba_NetworkAnimationFromId(id) == this->skelAnime.animation) return id;
+    }
+    return -1;
+}
+
+bool EnDekubaba_ApplyNetworkAIState(Actor* actor, int16_t actionId, int16_t animationId, uint8_t mode,
+                                    float startFrame, float endFrame, float curFrame, float playSpeed,
+                                    float morphWeight, float morphRate, uint8_t movementFlags, int16_t prevRot,
+                                    const Vec3s* prevTransl, const Vec3s* baseTransl, bool rebuildUpdateFunc) {
+    if (actor == NULL || actor->id != ACTOR_EN_DEKUBABA || mode > ANIMMODE_LOOP_PARTIAL_INTERP) return false;
+    EnDekubaba* this = (EnDekubaba*)actor;
+    EnDekubabaActionFunc actionFunc = EnDekubaba_NetworkActionFromId(actionId);
+    AnimationHeader* animation = EnDekubaba_NetworkAnimationFromId(animationId);
+    if (actionFunc == NULL || animation == NULL) return false;
+
+    this->actionFunc = actionFunc;
+    if (rebuildUpdateFunc) {
+        Animation_Change(&this->skelAnime, animation, playSpeed, startFrame, endFrame, (AnimationMode)mode, 0.0f);
+    } else {
+        this->skelAnime.animation = animation;
+    }
+    this->skelAnime.mode = mode;
+    this->skelAnime.startFrame = startFrame;
+    this->skelAnime.endFrame = endFrame;
+    this->skelAnime.curFrame = curFrame;
+    this->skelAnime.playSpeed = playSpeed;
+    this->skelAnime.morphWeight = morphWeight;
+    this->skelAnime.morphRate = morphRate;
+    this->skelAnime.movementFlags = movementFlags;
+    this->skelAnime.prevRot = prevRot;
+    if (prevTransl != NULL) this->skelAnime.prevTransl = *prevTransl;
+    if (baseTransl != NULL) this->skelAnime.baseTransl = *baseTransl;
+    this->collider.base.acFlags &= ~AC_HIT;
+    this->collider.base.atFlags &= ~AT_HIT;
+    this->actor.colChkInfo.damage = 0;
+    this->actor.colChkInfo.damageEffect = 0;
+    return true;
+}
+
+bool EnDekubaba_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint8_t damageEffect,
+                                   uint8_t dropFlag) {
+    if (actor == NULL || play == NULL || actor->id != ACTOR_EN_DEKUBABA || actor->colChkInfo.health == 0 ||
+        damage < 0) return false;
+    EnDekubaba* this = (EnDekubaba*)actor;
+    if (this->collider.base.colType == COLTYPE_HARD) return false;
+
+    actor->colChkInfo.damage = damage;
+    actor->colChkInfo.damageEffect = damageEffect;
+    this->collider.base.acFlags |= AC_HIT;
+    EnDekubaba_UpdateDamage(this, play);
+    actor->colChkInfo.damage = 0;
+    actor->colChkInfo.damageEffect = 0;
+    actor->dropFlag = dropFlag;
+    return true;
 }
 
 // OTRTODO fix this one

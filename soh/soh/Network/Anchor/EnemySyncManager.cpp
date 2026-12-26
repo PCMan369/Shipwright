@@ -530,7 +530,17 @@ bool EnemySyncManager::RegisterTektite(Actor* actor, bool dynamicSpawn, const st
         (actor->room != mRoom && actor->room != -1)) return false;
 
     const auto existingActor = mActorToEntity.find(actor);
-    if (existingActor != mActorToEntity.end()) return true;
+    if (existingActor != mActorToEntity.end()) {
+        const auto existingEntry = mEntries.find(existingActor->second);
+        if (existingEntry == mEntries.end()) return false;
+        if (!IsCurrentAuthority() && mSnapshotReceived && existingEntry->second.latestState.empty()) {
+            existingEntry->second.removed = true;
+            existingEntry->second.localDeathStarted = true;
+            Actor_Kill(actor);
+            return false;
+        }
+        return true;
+    }
 
     std::string entityId;
     if (dynamicSpawn) {
@@ -1483,7 +1493,8 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
 
     if (payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
         payload.value("room", static_cast<int8_t>(-1)) != mRoom || senderId == 0 ||
-        claimedAuthority != senderId || !IsAreaMember(senderId) || incomingTerm == 0 || snapshotEpoch == 0) {
+        claimedAuthority != senderId || !IsAreaMember(senderId) || incomingTerm == 0 || snapshotEpoch == 0 ||
+        !payload.contains("records") || !payload["records"].is_array()) {
         return;
     }
 
@@ -1518,8 +1529,6 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
         }
         mAreaEpoch = snapshotEpoch;
     }
-
-    if (!payload.contains("records") || !payload["records"].is_array()) return;
 
     for (const auto& state : payload["records"]) {
         const std::string entityId = state.value("entityId", std::string());
@@ -2158,7 +2167,7 @@ void EnemySyncManager::OnActorDestroy(Actor* actor) {
                 entry.actor = nullptr;
                 if (IsCurrentAuthority()) SendStateUpdate(entry);
             } else {
-                // A live Tektite can be destroyed during a local actor-context
+                // A live supported enemy can be destroyed during a local actor-context
                 // rebuild, including a death/respawn in the same scene and room.
                 // That is not an enemy defeat. Keep the latest authoritative state
                 // and let RegisterCurrentEnemies rebuild or reattach the local actor.

@@ -803,6 +803,7 @@ bool EnemySyncManager::RegisterActor(Actor* actor, bool dynamicSpawn, const std:
 }
 
 bool EnemySyncManager::SpawnDynamicActor(Entry& entry, const json& state) {
+    if (entry.removed) return false;
     if (entry.family == EnemySyncFamily::Tektite) return SpawnDynamicTektite(entry, state);
     if (entry.family != EnemySyncFamily::Wolfos || (!IsCurrentAuthority() && !mSnapshotReceived) ||
         gPlayState == nullptr || entry.parentEntityId.empty()) return false;
@@ -1596,7 +1597,7 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
         entry.latestState = state;
         EnemySyncProtocol::ApplyLifecycle(state.value("defeated", false), state.value("removed", false),
                                           entry.defeated, entry.removed);
-        if (entry.dynamicSpawn && entry.actor == nullptr) SpawnDynamicActor(entry, state);
+        if (entry.dynamicSpawn && entry.actor == nullptr && !entry.removed) SpawnDynamicActor(entry, state);
         ApplyState(entry);
 
         // Existing pending hits are retried against the newly elected term.
@@ -1668,7 +1669,7 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
     mSnapshotReceived = true;
     EnemySyncProtocol::ApplyLifecycle(state.value("defeated", false), state.value("removed", false),
                                       entry.defeated, entry.removed);
-    if (entry.dynamicSpawn && entry.actor == nullptr) SpawnDynamicActor(entry, state);
+    if (entry.dynamicSpawn && entry.actor == nullptr && !entry.removed) SpawnDynamicActor(entry, state);
     if (entry.actor == nullptr && gPlayState != nullptr) RegisterCurrentEnemies(gPlayState);
     ApplyState(entry);
 }

@@ -92,7 +92,7 @@ typedef enum {
 extern "C" {
 #endif
 bool EnWf_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint8_t damageEffect,
-                             bool bodyHit, bool tailHit, int16_t hitYaw, bool attackBounced);
+                             bool bodyHit, bool tailHit, int16_t hitYaw, bool attackBounced, uint8_t dropFlag);
 int16_t EnWf_GetNetworkActionId(Actor* actor);
 int16_t EnWf_GetNetworkAnimationId(Actor* actor);
 bool EnWf_ApplyNetworkAIState(Actor* actor, int16_t actionId, int32_t action, int16_t animationId,

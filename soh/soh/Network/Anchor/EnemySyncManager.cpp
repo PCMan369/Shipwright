@@ -1160,6 +1160,8 @@ json EnemySyncManager::BuildTektiteState(const Entry& entry) const {
             return json::object();
         }
         state["entityId"] = entry.entityId;
+        state["family"] = static_cast<uint8_t>(EnemySyncFamily::Tektite);
+        state["variant"] = TEKTITE_RED;
         state["epoch"] = entry.epoch;
         state["sequence"] = entry.sequence;
         state["defeated"] = entry.defeated;
@@ -1169,6 +1171,8 @@ json EnemySyncManager::BuildTektiteState(const Entry& entry) const {
 
     const EnTite* tektite = reinterpret_cast<const EnTite*>(entry.actor);
     state["entityId"] = entry.entityId;
+    state["family"] = static_cast<uint8_t>(EnemySyncFamily::Tektite);
+    state["variant"] = TEKTITE_RED;
     state["epoch"] = entry.epoch;
     state["sequence"] = entry.sequence;
     state["defeated"] = entry.defeated;
@@ -1177,7 +1181,11 @@ json EnemySyncManager::BuildTektiteState(const Entry& entry) const {
     state["worldPos"] = WriteVec3f(entry.actor->world.pos);
     state["worldRot"] = WriteVec3s(entry.actor->world.rot);
     state["shapeRot"] = WriteVec3s(entry.actor->shape.rot);
+    state["homePos"] = WriteVec3f(entry.actor->home.pos);
+    state["homeRot"] = WriteVec3s(entry.actor->home.rot);
     state["velocity"] = WriteVec3f(entry.actor->velocity);
+    state["scale"] = WriteVec3f(entry.actor->scale);
+    state["yawTowardsPlayer"] = entry.actor->yawTowardsPlayer;
     state["speedXZ"] = entry.actor->speedXZ;
     state["gravity"] = entry.actor->gravity;
     state["shapeYOffset"] = entry.actor->shape.yOffset;

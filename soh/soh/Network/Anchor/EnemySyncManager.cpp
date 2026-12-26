@@ -232,7 +232,7 @@ bool ApplySkelAnimationState(Actor* actor, const json& state, int16_t actionId, 
                                               &previousTranslation, &baseTranslation, rebuildUpdateFunc);
     }
     const int32_t action = state.value("action", static_cast<int32_t>(0));
-    return EnWf_ApplyNetworkAIState(actor, actionId, static_cast<int16_t>(action), animationId, mode,
+    return EnWf_ApplyNetworkAIState(actor, actionId, action, animationId, mode,
                                    startFrame, endFrame, curFrame, playSpeed, morphWeight, morphRate,
                                    movementFlags, prevRot, &previousTranslation, &baseTranslation,
                                    rebuildUpdateFunc);

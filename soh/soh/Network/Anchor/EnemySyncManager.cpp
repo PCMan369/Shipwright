@@ -623,20 +623,16 @@ void EnemySyncManager::BeginAuthorityTakeover(PlayState* play) {
         mAreaEpoch = (static_cast<uint64_t>(Anchor::Instance->ownClientId) << 32) | mEpochCounter;
     }
 
-    // Followers have continuously mirrored the latest complete state. Rebuild
-    // the process-local animation updater before allowing this actor to advance.
+    // Rebuild each process-local actor updater from stable family/action IDs.
     for (auto& [entityId, entry] : mEntries) {
         entry.epoch = mAreaEpoch;
         if (entry.dynamicSpawn && entry.actor == nullptr && !entry.latestState.empty()) {
-            SpawnDynamicTektite(entry, entry.latestState);
+            SpawnDynamicActor(entry, entry.latestState);
         }
-        if (entry.actor != nullptr && !entry.latestState.empty()) ApplyTektiteState(entry);
+        if (entry.actor != nullptr && !entry.latestState.empty()) ApplyState(entry);
         if (entry.actor != nullptr) {
-            EnTite* tektite = reinterpret_cast<EnTite*>(entry.actor);
-            tektite->collider.base.acFlags &= ~AC_HIT;
-            tektite->collider.base.atFlags &= ~AT_HIT;
-            entry.actor->colChkInfo.damage = 0;
-            entry.actor->colChkInfo.damageEffect = 0;
+            const EnemySyncAdapter* adapter = FindEnemyAdapter(entry.family);
+            if (adapter != nullptr && adapter->clearHit != nullptr) adapter->clearHit(entry.actor);
         }
         for (auto& [requestId, pending] : entry.pendingRequests) {
             pending.payload["authorityTerm"] = mAuthorityTerm;
@@ -990,7 +986,7 @@ void EnemySyncManager::Update(PlayState* play) {
         mAreaEpoch = (static_cast<uint64_t>(Anchor::Instance->ownClientId) << 32) | mEpochCounter;
     }
 
-    RegisterCurrentTektite(play);
+    RegisterCurrentEnemies(play);
 
     if (IsCurrentAuthority()) {
         for (auto& [entityId, entry] : mEntries) entry.epoch = mAreaEpoch;
@@ -1055,7 +1051,7 @@ json EnemySyncManager::BuildCommonState(const Entry& entry) const {
     state["requestOutcomes"] = std::move(outcomes);
 
     if (entry.dynamicSpawn && !entry.parentEntityId.empty() && gPlayState != nullptr) {
-        for (Actor* spawner = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].first; spawner != nullptr;
+        for (Actor* spawner = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].head; spawner != nullptr;
              spawner = spawner->next) {
             if (GetSpawnerEntityId(spawner) != entry.parentEntityId) continue;
             const EnEncount1* parent = reinterpret_cast<const EnEncount1*>(spawner);
@@ -1126,7 +1122,7 @@ bool EnemySyncManager::ApplyCommonState(Entry& entry, const json& state) {
     }
 
     if (entry.dynamicSpawn && !entry.parentEntityId.empty() && gPlayState != nullptr) {
-        for (Actor* spawner = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].first; spawner != nullptr;
+        for (Actor* spawner = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].head; spawner != nullptr;
              spawner = spawner->next) {
             if (GetSpawnerEntityId(spawner) != entry.parentEntityId) continue;
             EnEncount1* parent = reinterpret_cast<EnEncount1*>(spawner);
@@ -1352,7 +1348,7 @@ void EnemySyncManager::SendStateUpdate(Entry& entry, const std::string& ackReque
         return;
     }
 
-    json state = BuildTektiteState(entry);
+    json state = BuildState(entry);
     state.erase("ackRequestId");
     state.erase("ackAccepted");
     state["entityId"] = entry.entityId;
@@ -1411,7 +1407,7 @@ void EnemySyncManager::SendAreaSnapshot(uint32_t targetClientId) {
     for (auto& [entityId, entry] : mEntries) {
         entry.epoch = mAreaEpoch;
         if (entry.actor != nullptr && !entry.removed && entry.actor->colChkInfo.health == 0) entry.defeated = true;
-        json state = BuildTektiteState(entry);
+        json state = BuildState(entry);
         state.erase("ackRequestId");
         state.erase("ackAccepted");
         if (!state.empty()) {
@@ -2063,7 +2059,7 @@ void EnemySyncManager::OnActorDestroy(Actor* actor) {
             if (EnemySyncProtocol::ShouldTombstoneOnActorDestroy(defeated)) {
                 entry.defeated = true;
                 entry.removed = true;
-                json tombstone = BuildTektiteState(entry);
+                json tombstone = BuildState(entry);
                 tombstone["defeated"] = true;
                 tombstone["removed"] = true;
                 entry.latestState = std::move(tombstone);
@@ -2073,9 +2069,9 @@ void EnemySyncManager::OnActorDestroy(Actor* actor) {
                 // A live Tektite can be destroyed during a local actor-context
                 // rebuild, including a death/respawn in the same scene and room.
                 // That is not an enemy defeat. Keep the latest authoritative state
-                // and let RegisterCurrentTektite rebuild or reattach the local actor.
+                // and let RegisterCurrentEnemies rebuild or reattach the local actor.
                 if (IsCurrentAuthority() || entry.latestState.empty()) {
-                    entry.latestState = BuildTektiteState(entry);
+                    entry.latestState = BuildState(entry);
                 }
                 entry.actor = nullptr;
                 if (IsCurrentAuthority()) SendStateUpdate(entry);

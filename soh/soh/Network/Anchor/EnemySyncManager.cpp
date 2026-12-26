@@ -718,6 +718,147 @@ bool EnemySyncManager::ShouldSkipTektiteSpawner(const Actor* spawner) const {
     return mAuthorityClientId != ownId || Anchor::Instance->isPaused;
 }
 
+bool EnemySyncManager::RegisterActor(Actor* actor, bool dynamicSpawn, const std::string& parentEntityId) {
+    if (actor == nullptr || (actor->room != mRoom && actor->room != -1)) return false;
+    const EnemySyncAdapter* adapter = FindEnemyAdapter(actor);
+    if (adapter == nullptr || adapter->family == EnemySyncFamily::Tektite) return false;
+    if (dynamicSpawn && (adapter->family != EnemySyncFamily::Wolfos || !IsCurrentAuthority() ||
+                         mAreaEpoch == 0 || parentEntityId.empty())) return false;
+
+    const auto existingActor = mActorToEntity.find(actor);
+    if (existingActor != mActorToEntity.end()) return true;
+
+    int16_t variant = 0;
+    if (!adapter->matches(actor, &variant)) return false;
+
+    std::string entityId;
+    if (dynamicSpawn) {
+        entityId = EnemySyncProtocol::MakeDynamicEntityId(mAreaEpoch, ++mNextDynamicEntityId);
+    } else {
+        const int16_t actorListIndex = GetActorListIndex(actor);
+        if (actorListIndex < 0) return false;
+        entityId = EnemySyncProtocol::MakeStaticEntityId(mScene, mRoom, actorListIndex, actor->id, actor->params);
+    }
+
+    Entry& entry = mEntries[entityId];
+    entry.entityId = entityId;
+    entry.family = adapter->family;
+    entry.variant = variant;
+    entry.dynamicSpawn = dynamicSpawn;
+    if (dynamicSpawn) entry.parentEntityId = parentEntityId;
+    entry.actor = actor;
+    if (IsCurrentAuthority()) entry.epoch = mAreaEpoch;
+    mActorToEntity[actor] = entityId;
+    ObjectExtension::GetInstance().Set<EnemySyncActorData>(actor, EnemySyncActorData{ entityId });
+
+    if (!IsCurrentAuthority() && mSnapshotReceived && entry.latestState.empty()) {
+        entry.epoch = mAreaEpoch;
+        entry.removed = true;
+        entry.localDeathStarted = true;
+        Actor_Kill(actor);
+    } else if (!entry.latestState.empty()) {
+        ApplyState(entry);
+    }
+    return true;
+}
+
+bool EnemySyncManager::SpawnDynamicActor(Entry& entry, const json& state) {
+    if (entry.family == EnemySyncFamily::Tektite) return SpawnDynamicTektite(entry, state);
+    if (entry.family != EnemySyncFamily::Wolfos || !IsCurrentAuthority() && !mSnapshotReceived ||
+        gPlayState == nullptr || entry.parentEntityId.empty()) return false;
+
+    Actor* parentActor = nullptr;
+    for (Actor* spawner = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].head; spawner != nullptr;
+         spawner = spawner->next) {
+        if (GetSpawnerEntityId(spawner) == entry.parentEntityId) {
+            parentActor = spawner;
+            break;
+        }
+    }
+    if (parentActor == nullptr) return false;
+
+    EnEncount1* parent = reinterpret_cast<EnEncount1*>(parentActor);
+    const int16_t switchFlag = state.value("switchFlag", static_cast<int16_t>(0xFF));
+    const int16_t variant = state.value("variant", entry.variant);
+    if (variant != WOLFOS_NORMAL && variant != WOLFOS_WHITE) return false;
+
+    Actor* child = nullptr;
+    for (Actor* candidate = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].head; candidate != nullptr;
+         candidate = candidate->next) {
+        if (candidate->id != ACTOR_EN_WF || candidate->parent != parentActor || candidate->params != variant) continue;
+        EnWf* wolfos = reinterpret_cast<EnWf*>(candidate);
+        if (wolfos->switchFlag == switchFlag) {
+            child = candidate;
+            break;
+        }
+    }
+
+    if (child == nullptr) {
+        const int16_t spawnParams = static_cast<int16_t>(((switchFlag & 0xFF) << 8) | (variant & 0xFF));
+        child = Actor_SpawnAsChild(&gPlayState->actorCtx, parentActor, gPlayState, ACTOR_EN_WF,
+                                   parentActor->world.pos.x, parentActor->world.pos.y, parentActor->world.pos.z,
+                                   0, 0, 0, spawnParams);
+    }
+    if (child == nullptr) return false;
+
+    entry.actor = child;
+    entry.variant = variant;
+    entry.epoch = mAreaEpoch;
+    entry.dynamicSpawn = true;
+    entry.parentEntityId = GetSpawnerEntityId(parentActor);
+    mActorToEntity[child] = entry.entityId;
+    ObjectExtension::GetInstance().Set<EnemySyncActorData>(child, EnemySyncActorData{ entry.entityId });
+    // The subsequent shared-state apply restores the authority's exact counters.
+    if (parent->curNumSpawn == 0) parent->curNumSpawn = 1;
+    return true;
+}
+
+void EnemySyncManager::RegisterCurrentEnemies(PlayState* play) {
+    if (play == nullptr) return;
+    RegisterCurrentTektite(play);
+
+    for (Actor* actor = play->actorCtx.actorLists[ACTORCAT_ENEMY].head; actor != nullptr;) {
+        Actor* next = actor->next;
+        int16_t variant = 0;
+        const EnemySyncAdapter* adapter = FindEnemyAdapter(actor, &variant);
+        if (adapter != nullptr && adapter->family != EnemySyncFamily::Tektite &&
+            (actor->room == mRoom || actor->room == -1)) {
+            if (adapter->family == EnemySyncFamily::DekuBaba) {
+                if (actor->parent == nullptr) RegisterActor(actor, false, {});
+            } else if (adapter->family == EnemySyncFamily::Wolfos) {
+                const std::string parentId = actor->parent != nullptr ? GetSpawnerEntityId(actor->parent) : std::string();
+                if (!parentId.empty()) {
+                    if (IsCurrentAuthority()) RegisterActor(actor, true, parentId);
+                } else if (actor->parent == nullptr) {
+                    RegisterActor(actor, false, {});
+                }
+            }
+        }
+        actor = next;
+    }
+
+    for (auto& [entityId, entry] : mEntries) {
+        if (entry.dynamicSpawn && entry.actor == nullptr && !entry.latestState.empty() && !entry.removed) {
+            if (SpawnDynamicActor(entry, entry.latestState)) ApplyState(entry);
+        }
+    }
+
+    if (!IsCurrentAuthority() && mSnapshotReceived) {
+        for (Actor* child = play->actorCtx.actorLists[ACTORCAT_ENEMY].head; child != nullptr;) {
+            Actor* next = child->next;
+            if (child->id == ACTOR_EN_WF && child->parent != nullptr &&
+                !GetSpawnerEntityId(child->parent).empty() && mActorToEntity.find(child) == mActorToEntity.end()) {
+                EnEncount1* parent = reinterpret_cast<EnEncount1*>(child->parent);
+                child->parent = nullptr;
+                if (parent->curNumSpawn > 0) parent->curNumSpawn--;
+                if (parent->totalNumSpawn > 0 && play->sceneNum != SCENE_HYRULE_FIELD) parent->totalNumSpawn--;
+                Actor_Kill(child);
+            }
+            child = next;
+        }
+    }
+}
+
 void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
     if (play == nullptr) return;
 

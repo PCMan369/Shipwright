@@ -1498,6 +1498,7 @@ void EnemySyncManager::SendAreaSnapshot(uint32_t targetClientId) {
 
 
 void EnemySyncManager::ApplySnapshot(const json& payload) {
+    if (!payload.is_object()) return;
     const uint32_t senderId = payload.value("clientId", static_cast<uint32_t>(0));
     const uint32_t claimedAuthority = payload.value("authorityClientId", static_cast<uint32_t>(0));
     const uint64_t incomingTerm = payload.value("authorityTerm", static_cast<uint64_t>(0));
@@ -1544,6 +1545,7 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
     }
 
     for (const auto& state : payload["records"]) {
+        if (!state.is_object()) continue;
         const std::string entityId = state.value("entityId", std::string());
         if (entityId.empty() || state.value("epoch", static_cast<uint64_t>(0)) != mAreaEpoch) continue;
 
@@ -1583,7 +1585,7 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
 
 
 void EnemySyncManager::ApplyUpdate(const json& payload) {
-    if (payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
+    if (!payload.is_object() || payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
         payload.value("room", static_cast<int8_t>(-1)) != mRoom ||
         payload.value("authorityClientId", static_cast<uint32_t>(0)) != mAuthorityClientId ||
         payload.value("authorityTerm", static_cast<uint64_t>(0)) != mAuthorityTerm ||
@@ -1594,6 +1596,7 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
     mNextDynamicEntityId = std::max(mNextDynamicEntityId,
                                     payload.value("dynamicEntityHighWater", static_cast<uint64_t>(0)));
     const json& state = payload["state"];
+    if (!state.is_object()) return;
     const std::string entityId = state.value("entityId", std::string());
     if (entityId.empty()) {
         return;
@@ -1779,6 +1782,7 @@ void EnemySyncManager::HandleDamageRequest(const json& payload) {
 }
 
 void EnemySyncManager::HandlePacket(const std::string& type, const json& payload) {
+    if (!payload.is_object()) return;
     const uint32_t senderId = payload.value("clientId", static_cast<uint32_t>(0));
 
     if (type == Anchor::ENEMY_STATE_REQUEST) {

@@ -1594,7 +1594,7 @@ bool EnWf_ApplyNetworkAIState(Actor* actor, int16_t actionId, int32_t action, in
 }
 
 bool EnWf_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint8_t damageEffect,
-                             bool bodyHit, bool tailHit, int16_t hitYaw, bool attackBounced) {
+                             bool bodyHit, bool tailHit, int16_t hitYaw, bool attackBounced, uint8_t dropFlag) {
     if (actor == NULL || play == NULL || actor->id != ACTOR_EN_WF || actor->colChkInfo.health == 0) return false;
     EnWf* this = (EnWf*)actor;
 
@@ -1614,6 +1614,7 @@ bool EnWf_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint
     actor->yawTowardsPlayer = previousYaw;
     actor->colChkInfo.damage = 0;
     actor->colChkInfo.damageEffect = 0;
+    actor->dropFlag = dropFlag;
     return true;
 }
 

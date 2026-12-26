@@ -1168,8 +1168,12 @@ void EnemySyncManager::ApplyState(Entry& entry) {
     if (!ApplyCommonState(entry, state)) return;
 
     const EnemySyncAdapter* adapter = FindEnemyAdapter(entry.family);
+    // Followers keep the authoritative pose frozen during combat, but when a
+    // defeat arrives they must rebuild the local animation updater before their
+    // native death action is allowed to continue.
+    const bool rebuildUpdateFunc = IsCurrentAuthority() || entry.defeated;
     if (adapter == nullptr || adapter->applyState == nullptr ||
-        !adapter->applyState(entry.actor, state, IsCurrentAuthority())) {
+        !adapter->applyState(entry.actor, state, rebuildUpdateFunc)) {
         return;
     }
     if (entry.defeated) entry.localDeathStarted = true;

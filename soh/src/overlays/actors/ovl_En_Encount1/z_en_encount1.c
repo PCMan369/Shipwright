@@ -220,6 +220,7 @@ void EnEncount1_SpawnTektites(EnEncount1* this, PlayState* play) {
 }
 
 void EnEncount1_SpawnStalchildOrWolfos(EnEncount1* this, PlayState* play) {
+    if (this->spawnType == SPAWNER_WOLFOS && EnemySync_ShouldSkipSpawner(&this->actor)) return;
     Player* player = GET_PLAYER(play);
     f32 spawnDist;
     s16 spawnAngle;

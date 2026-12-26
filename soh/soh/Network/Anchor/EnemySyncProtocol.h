@@ -9,6 +9,15 @@
 
 namespace EnemySyncProtocol {
 
+inline bool IsSupportedEnemyVariant(uint8_t family, int16_t variant) {
+    switch (family) {
+        case 1: return variant == -1; // Red Tektite
+        case 2: return variant == 0 || variant == 1; // Normal / Big Deku Baba
+        case 3: return variant == 0 || variant == 1; // Normal / White Wolfos
+        default: return false;
+    }
+}
+
 struct TargetCandidate {
     uint32_t clientId;
     float distanceSquared;

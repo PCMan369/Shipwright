@@ -220,6 +220,8 @@ bool EnemySyncManager::RegisterTektite(Actor* actor, bool dynamicSpawn, const st
     auto it = mEntries.try_emplace(entityId).first;
     Entry& entry = it->second;
     entry.entityId = entityId;
+    entry.family = EnemySyncFamily::Tektite;
+    entry.variant = TEKTITE_RED;
     entry.dynamicSpawn = dynamicSpawn;
     if (dynamicSpawn) entry.parentEntityId = parentEntityId;
     entry.actor = actor;
@@ -1129,7 +1131,7 @@ void EnemySyncManager::SendDamageRequest(Entry& entry, Actor* actor) {
 
 bool EnemySyncManager::PrepareAITarget(Actor* actor, PlayState* play) {
     if (actor == nullptr || play == nullptr || Anchor::Instance == nullptr || !IsCurrentAuthority()) {
-        mSelectedTargetPlayer = GET_PLAYER(play);
+        mSelectedTargetPlayer = play != nullptr ? GET_PLAYER(play) : nullptr;
         return false;
     }
 

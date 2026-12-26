@@ -21,6 +21,18 @@ int main() {
     assert(identityA != MakeStaticEntityId(96, 2, 18, 42, -1));
     assert(identityA != MakeStaticEntityId(96, 2, 17, 43, -1));
 
+    // Only the TASK-005 supported families and their native actor variants are accepted.
+    assert(IsSupportedEnemyVariant(1, -1)); // Red Tektite
+    assert(!IsSupportedEnemyVariant(1, -2)); // Blue Tektite is outside this batch
+    assert(IsSupportedEnemyVariant(2, 0));   // Normal Deku Baba
+    assert(IsSupportedEnemyVariant(2, 1));   // Big Deku Baba
+    assert(!IsSupportedEnemyVariant(2, 2));  // no third "withered" actor variant
+    assert(IsSupportedEnemyVariant(3, 0));   // Normal Wolfos
+    assert(IsSupportedEnemyVariant(3, 1));   // White Wolfos
+    assert(!IsSupportedEnemyVariant(3, 2));
+    assert(!IsSupportedEnemyVariant(0, 0));
+    assert(!IsSupportedEnemyVariant(4, 0));
+
     // Enemy contact damage is sent in packet units (the receiver multiplies by eight).
     assert(ToDamagePacketUnits(0) == 0);
     assert(ToDamagePacketUnits(7) == 0);

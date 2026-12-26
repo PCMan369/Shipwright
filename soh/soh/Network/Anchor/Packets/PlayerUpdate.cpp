@@ -69,6 +69,8 @@ void Anchor::SendPacket_PlayerUpdate() {
     payload["buttonItem0"] = gSaveContext.equips.buttonItems[0];
     payload["itemAction"] = player->itemAction;
     payload["heldItemAction"] = player->heldItemAction;
+    payload["meleeWeaponState"] = player->meleeWeaponState;
+    payload["meleeWeaponAnimation"] = player->meleeWeaponAnimation;
     payload["modelGroup"] = player->modelGroup;
     payload["invincibilityTimer"] = player->invincibilityTimer;
     payload["unk_862"] = player->unk_862;
@@ -154,6 +156,8 @@ void Anchor::HandlePacket_PlayerUpdate(nlohmann::json payload) {
         client.buttonItem0 = payload.value("buttonItem0", (u8)0);
         client.itemAction = payload.value("itemAction", (s8)0);
         client.heldItemAction = payload.value("heldItemAction", (s8)0);
+        client.meleeWeaponState = payload.value("meleeWeaponState", (s8)0);
+        client.meleeWeaponAnimation = payload.value("meleeWeaponAnimation", (s8)0);
         client.modelGroup = payload.value("modelGroup", (u8)0);
         client.invincibilityTimer = payload.value("invincibilityTimer", (s8)0);
         client.unk_862 = payload.value("unk_862", (s16)0);

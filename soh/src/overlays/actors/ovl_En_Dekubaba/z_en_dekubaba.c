@@ -486,7 +486,7 @@ void EnDekubaba_Wait(EnDekubaba* this, PlayState* play) {
 }
 
 void EnDekubaba_Grow(EnDekubaba* this, PlayState* play) {
-    Player* player = GET_PLAYER(play);
+    Player* player = EnemySync_GetSelectedPlayer(play);
     f32 headDistHorizontal;
     f32 headDistVertical;
     f32 headShiftX;
@@ -626,7 +626,7 @@ void EnDekubaba_UpdateHeadPosition(EnDekubaba* this) {
 }
 
 void EnDekubaba_DecideLunge(EnDekubaba* this, PlayState* play) {
-    Player* player = GET_PLAYER(play);
+    Player* player = EnemySync_GetSelectedPlayer(play);
 
     SkelAnime_Update(&this->skelAnime);
     if (Animation_OnFrame(&this->skelAnime, 0.0f) || Animation_OnFrame(&this->skelAnime, 12.0f)) {
@@ -731,7 +731,7 @@ void EnDekubaba_Lunge(EnDekubaba* this, PlayState* play) {
 }
 
 void EnDekubaba_PrepareLunge(EnDekubaba* this, PlayState* play) {
-    Player* player = GET_PLAYER(play);
+    Player* player = EnemySync_GetSelectedPlayer(play);
 
     if (this->timer != 0) {
         this->timer--;
@@ -1120,6 +1120,18 @@ void EnDekubaba_Update(Actor* thisx, PlayState* play) {
     s32 pad;
     EnDekubaba* this = (EnDekubaba*)thisx;
 
+    if (EnemySync_BeforeActorUpdate(thisx, play)) {
+        if (this->actionFunc != EnDekubaba_DeadStickDrop) {
+            if (this->collider.base.acFlags & AC_ON) {
+                CollisionCheck_SetAC(play, &play->colChkCtx, &this->collider.base);
+            }
+            CollisionCheck_SetOC(play, &play->colChkCtx, &this->collider.base);
+        }
+        return;
+    }
+
+    EnemySync_PrepareActorAITarget(thisx, play);
+
     if (this->collider.base.atFlags & AT_HIT) {
         this->collider.base.atFlags &= ~AT_HIT;
         EnDekubaba_SetupRecover(this);
@@ -1149,6 +1161,8 @@ void EnDekubaba_Update(Actor* thisx, PlayState* play) {
     if (this->actionFunc != EnDekubaba_DeadStickDrop) {
         CollisionCheck_SetOC(play, &play->colChkCtx, &this->collider.base);
     }
+
+    EnemySync_AfterActorUpdate(thisx, play);
 }
 
 // Draw functions

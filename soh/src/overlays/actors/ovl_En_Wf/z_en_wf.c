@@ -1321,11 +1321,13 @@ void EnWf_Update(Actor* thisx, PlayState* play) {
         }
     }
 
-    if (this->actor.bgCheckFlags & (1 | 2)) {
-        func_800359B8(&this->actor, this->actor.shape.rot.y, &this->actor.shape.rot);
-    } else {
-        Math_SmoothStepToS(&this->actor.shape.rot.x, 0, 1, 1000, 0);
-        Math_SmoothStepToS(&this->actor.shape.rot.z, 0, 1, 1000, 0);
+    if (!skipLocalAI) {
+        if (this->actor.bgCheckFlags & (1 | 2)) {
+            func_800359B8(&this->actor, this->actor.shape.rot.y, &this->actor.shape.rot);
+        } else {
+            Math_SmoothStepToS(&this->actor.shape.rot.x, 0, 1, 1000, 0);
+            Math_SmoothStepToS(&this->actor.shape.rot.z, 0, 1, 1000, 0);
+        }
     }
 
     CollisionCheck_SetOC(play, &play->colChkCtx, &this->colliderSpheres.base);
@@ -1353,12 +1355,14 @@ void EnWf_Update(Actor* thisx, PlayState* play) {
     this->actor.focus.pos = this->actor.world.pos;
     this->actor.focus.pos.y += 25.0f;
 
-    if (this->eyeIndex == 0) {
-        if ((Rand_ZeroOne() < 0.2f) && ((play->gameplayFrames % 4) == 0) && (this->actor.colorFilterTimer == 0)) {
-            this->eyeIndex++;
+    if (!skipLocalAI) {
+        if (this->eyeIndex == 0) {
+            if ((Rand_ZeroOne() < 0.2f) && ((play->gameplayFrames % 4) == 0) && (this->actor.colorFilterTimer == 0)) {
+                this->eyeIndex++;
+            }
+        } else {
+            this->eyeIndex = (this->eyeIndex + 1) & 3;
         }
-    } else {
-        this->eyeIndex = (this->eyeIndex + 1) & 3;
     }
 
     EnemySync_AfterActorUpdate(thisx, play);

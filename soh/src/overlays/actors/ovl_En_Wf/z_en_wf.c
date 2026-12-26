@@ -1580,7 +1580,7 @@ bool EnWf_ApplyNetworkAIState(Actor* actor, int16_t actionId, int32_t action, in
     if (prevTransl != NULL) this->skelAnime.prevTransl = *prevTransl;
     if (baseTransl != NULL) this->skelAnime.baseTransl = *baseTransl;
     this->colliderSpheres.base.acFlags &= ~(AC_HIT | AC_BOUNCED);
-    this->colliderSpheres.base.atFlags &= ~(AT_HIT);
+    this->colliderSpheres.base.atFlags &= ~(AT_HIT | AT_BOUNCED);
     this->colliderCylinderBody.base.acFlags &= ~AC_HIT;
     this->colliderCylinderTail.base.acFlags &= ~AC_HIT;
     actor->colChkInfo.damage = 0;

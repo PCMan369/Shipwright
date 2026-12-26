@@ -725,7 +725,17 @@ bool EnemySyncManager::RegisterActor(Actor* actor, bool dynamicSpawn, const std:
                          mAreaEpoch == 0 || parentEntityId.empty())) return false;
 
     const auto existingActor = mActorToEntity.find(actor);
-    if (existingActor != mActorToEntity.end()) return true;
+    if (existingActor != mActorToEntity.end()) {
+        const auto existingEntry = mEntries.find(existingActor->second);
+        if (existingEntry == mEntries.end()) return false;
+        if (!IsCurrentAuthority() && mSnapshotReceived && existingEntry->second.latestState.empty()) {
+            existingEntry->second.removed = true;
+            existingEntry->second.localDeathStarted = true;
+            Actor_Kill(actor);
+            return false;
+        }
+        return true;
+    }
 
     int16_t variant = 0;
     if (!adapter->matches(actor, &variant)) return false;

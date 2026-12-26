@@ -78,7 +78,9 @@ class EnemySyncManager {
     bool RegisterActor(Actor* actor, bool dynamicSpawn, const std::string& parentEntityId);
     bool SpawnDynamicActor(Entry& entry, const nlohmann::json& state);
     nlohmann::json BuildState(const Entry& entry) const;
+    nlohmann::json BuildCommonState(const Entry& entry) const;
     void ApplyState(Entry& entry);
+    bool ApplyCommonState(Entry& entry, const nlohmann::json& state);
     bool PrepareAITarget(Actor* actor, PlayState* play);
     bool BeforeActorUpdateInternal(Actor* actor, PlayState* play);
     void AfterActorUpdateInternal(Actor* actor, PlayState* play);
@@ -102,7 +104,8 @@ class EnemySyncManager {
     void HandleDamageRequest(const nlohmann::json& payload);
     void RememberRequest(Entry& entry, const std::string& requestId, bool accepted);
     void RetryPendingDamageRequests(Entry& entry, uint32_t currentFrame);
-    void SendDamageRequest(Entry& entry, Actor* actor);
+    void SendDamageRequest(Entry& entry, Actor* actor,
+                           const nlohmann::json& hitContext = nlohmann::json::object());
     std::string TeamId() const;
 
     std::unordered_map<std::string, Entry> mEntries;

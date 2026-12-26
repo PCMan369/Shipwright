@@ -2,7 +2,6 @@
 #include "vt.h"
 #include "overlays/actors/ovl_En_Tite/z_en_tite.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
-#include "soh/Network/Anchor/EnemySyncManager.h"
 #include "soh/Network/Anchor/EnemySyncHooks.h"
 #include <libultraship/bridge/consolevariablebridge.h>
 

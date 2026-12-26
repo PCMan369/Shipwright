@@ -804,7 +804,10 @@ bool EnemySyncManager::SpawnDynamicActor(Entry& entry, const json& state) {
     Actor* child = nullptr;
     for (Actor* candidate = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].head; candidate != nullptr;
          candidate = candidate->next) {
-        if (candidate->id != ACTOR_EN_WF || candidate->parent != parentActor || candidate->params != variant) continue;
+        if (candidate->id != ACTOR_EN_WF || candidate->parent != parentActor || candidate->params != variant ||
+            mActorToEntity.find(candidate) != mActorToEntity.end()) {
+            continue;
+        }
         EnWf* wolfos = reinterpret_cast<EnWf*>(candidate);
         if (wolfos->switchFlag == switchFlag) {
             child = candidate;

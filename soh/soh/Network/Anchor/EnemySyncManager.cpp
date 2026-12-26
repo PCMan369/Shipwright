@@ -159,7 +159,7 @@ bool WolfosCollectHit(Actor* actor, PlayState* play, json& hitContext) {
     EnWf* wolfos = reinterpret_cast<EnWf*>(actor);
     const bool bodyHit = (wolfos->colliderCylinderBody.base.acFlags & AC_HIT) != 0;
     const bool tailHit = (wolfos->colliderCylinderTail.base.acFlags & AC_HIT) != 0;
-    const bool attackBounced = (wolfos->colliderSpheres.base.atFlags & AT_BOUNCED) != 0;
+    const bool attackBounced = (wolfos->colliderSpheres.base.acFlags & AC_BOUNCED) != 0;
     if (!bodyHit && !tailHit && !attackBounced) return false;
 
     hitContext["bodyHit"] = bodyHit;
@@ -177,7 +177,8 @@ void WolfosClearHit(Actor* actor) {
     EnWf* wolfos = reinterpret_cast<EnWf*>(actor);
     wolfos->colliderCylinderBody.base.acFlags &= ~AC_HIT;
     wolfos->colliderCylinderTail.base.acFlags &= ~AC_HIT;
-    wolfos->colliderSpheres.base.atFlags &= ~AT_BOUNCED;
+    wolfos->colliderSpheres.base.acFlags &= ~AC_BOUNCED;
+    wolfos->colliderSpheres.base.atFlags &= ~AT_HIT;
     actor->colChkInfo.damage = 0;
     actor->colChkInfo.damageEffect = 0;
 }

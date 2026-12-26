@@ -1975,7 +1975,9 @@ bool EnemySyncManager::BeforeActorUpdateInternal(Actor* actor, PlayState* play) 
     const EnemySyncAdapter* adapter = FindEnemyAdapter(entry.family);
     if (adapter == nullptr || !adapter->matches(actor, nullptr)) return false;
 
-    if (!entry.defeated && !entry.removed && !entry.localDeathStarted && adapter->collectHit != nullptr) {
+    if (entry.defeated || entry.removed || entry.localDeathStarted) {
+        if (adapter->clearHit != nullptr) adapter->clearHit(actor);
+    } else if (adapter->collectHit != nullptr) {
         json hitContext = json::object();
         if (adapter->collectHit(actor, play, hitContext)) {
             SendDamageRequest(entry, actor, hitContext);

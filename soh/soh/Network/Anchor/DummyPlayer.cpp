@@ -138,6 +138,8 @@ void DummyPlayer_Update(Actor* actor, PlayState* play) {
     player->stateFlags2 = client.stateFlags2;
     player->itemAction = client.itemAction;
     player->heldItemAction = client.heldItemAction;
+    player->meleeWeaponState = client.meleeWeaponState;
+    player->meleeWeaponAnimation = client.meleeWeaponAnimation;
     player->invincibilityTimer = client.invincibilityTimer;
     player->unk_862 =
         (client.unk_862 > (s16)GID_MAXIMUM) ? (s16)GID_STONE_OF_AGONY : client.unk_862; // prevent OOB, show SoA if OOB

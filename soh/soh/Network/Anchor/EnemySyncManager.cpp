@@ -1586,14 +1586,14 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
             ? TEKTITE_RED : entry.variant;
         const int16_t variant = state.value("variant", defaultVariant);
         if (!EnemySyncProtocol::IsSupportedEnemyVariant(familyValue, variant)) continue;
-        entry.family = static_cast<EnemySyncFamily>(familyValue);
-        entry.variant = variant;
-        entry.dynamicSpawn = state.value("dynamicSpawn", entry.dynamicSpawn);
-        entry.parentEntityId = state.value("parentEntityId", entry.parentEntityId);
 
         const uint64_t sequence = state.value("sequence", static_cast<uint64_t>(0));
         if (!EnemySyncProtocol::ApplySnapshotSequence(mAreaEpoch, sequence, entry.epoch, entry.sequence)) continue;
 
+        entry.family = static_cast<EnemySyncFamily>(familyValue);
+        entry.variant = variant;
+        entry.dynamicSpawn = state.value("dynamicSpawn", entry.dynamicSpawn);
+        entry.parentEntityId = state.value("parentEntityId", entry.parentEntityId);
         entry.latestState = state;
         EnemySyncProtocol::ApplyLifecycle(state.value("defeated", false), state.value("removed", false),
                                           entry.defeated, entry.removed);
@@ -1623,6 +1623,7 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
                                     payload.value("dynamicEntityHighWater", static_cast<uint64_t>(0)));
     const json& state = payload["state"];
     if (!state.is_object()) return;
+    if (state.value("epoch", static_cast<uint64_t>(0)) != mAreaEpoch) return;
     const std::string entityId = state.value("entityId", std::string());
     if (entityId.empty()) {
         return;
@@ -1635,15 +1636,6 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
         ? TEKTITE_RED : entry.variant;
     const int16_t variant = state.value("variant", defaultVariant);
     if (!EnemySyncProtocol::IsSupportedEnemyVariant(familyValue, variant)) return;
-    entry.family = static_cast<EnemySyncFamily>(familyValue);
-    entry.variant = variant;
-    entry.dynamicSpawn = state.value("dynamicSpawn", entry.dynamicSpawn);
-    entry.parentEntityId = state.value("parentEntityId", entry.parentEntityId);
-
-    const std::string ackRequestId = state.value("ackRequestId", std::string());
-    if (!ackRequestId.empty()) {
-        entry.pendingRequests.erase(ackRequestId);
-    }
 
     if (entry.epoch != mAreaEpoch) {
         entry.sequence = 0;
@@ -1660,6 +1652,14 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
     if (!EnemySyncProtocol::ApplyUpdateSequence(mAreaEpoch, sequence, entry.epoch, entry.sequence)) {
         return;
     }
+
+    entry.family = static_cast<EnemySyncFamily>(familyValue);
+    entry.variant = variant;
+    entry.dynamicSpawn = state.value("dynamicSpawn", entry.dynamicSpawn);
+    entry.parentEntityId = state.value("parentEntityId", entry.parentEntityId);
+    const std::string ackRequestId = state.value("ackRequestId", std::string());
+    if (!ackRequestId.empty()) entry.pendingRequests.erase(ackRequestId);
+
     entry.latestState = state;
     if (state.contains("requestOutcomes") && state["requestOutcomes"].is_object()) {
         for (auto it = state["requestOutcomes"].begin(); it != state["requestOutcomes"].end(); ++it) {

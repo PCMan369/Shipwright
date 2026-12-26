@@ -1520,10 +1520,10 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
             entry.epoch = mAreaEpoch;
         }
         const uint8_t familyValue = state.value("family", static_cast<uint8_t>(EnemySyncFamily::Tektite));
-        if (familyValue < static_cast<uint8_t>(EnemySyncFamily::Tektite) ||
-            familyValue > static_cast<uint8_t>(EnemySyncFamily::Wolfos)) continue;
+        const int16_t variant = state.value("variant", static_cast<int16_t>(entry.variant));
+        if (!EnemySyncProtocol::IsSupportedEnemyVariant(familyValue, variant)) continue;
         entry.family = static_cast<EnemySyncFamily>(familyValue);
-        entry.variant = state.value("variant", static_cast<int16_t>(entry.variant));
+        entry.variant = variant;
         entry.dynamicSpawn = state.value("dynamicSpawn", entry.dynamicSpawn);
         entry.parentEntityId = state.value("parentEntityId", entry.parentEntityId);
 
@@ -1566,10 +1566,10 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
     Entry& entry = mEntries[entityId];
     entry.entityId = entityId;
     const uint8_t familyValue = state.value("family", static_cast<uint8_t>(EnemySyncFamily::Tektite));
-    if (familyValue < static_cast<uint8_t>(EnemySyncFamily::Tektite) ||
-        familyValue > static_cast<uint8_t>(EnemySyncFamily::Wolfos)) return;
+    const int16_t variant = state.value("variant", static_cast<int16_t>(entry.variant));
+    if (!EnemySyncProtocol::IsSupportedEnemyVariant(familyValue, variant)) return;
     entry.family = static_cast<EnemySyncFamily>(familyValue);
-    entry.variant = state.value("variant", static_cast<int16_t>(entry.variant));
+    entry.variant = variant;
     entry.dynamicSpawn = state.value("dynamicSpawn", entry.dynamicSpawn);
     entry.parentEntityId = state.value("parentEntityId", entry.parentEntityId);
 
@@ -1669,6 +1669,7 @@ void EnemySyncManager::HandleDamageRequest(const json& payload) {
     const json hitContext = payload.value("hitContext", json::object());
     const EnemySyncAdapter* adapter = FindEnemyAdapter(entry.family);
     if (entry.defeated || entry.removed || entry.epoch != mAreaEpoch || entry.actor == nullptr ||
+        !EnemySyncProtocol::IsSupportedEnemyVariant(familyValue, variant) ||
         familyValue != static_cast<uint8_t>(entry.family) || variant != entry.variant || adapter == nullptr ||
         adapter->applyDamage == nullptr || damage < 0 || damage > 8 || effect < 0 || effect > 255 ||
         !hitContext.is_object()) {

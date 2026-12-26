@@ -1552,7 +1552,7 @@ int16_t EnWf_GetNetworkAnimationId(Actor* actor) {
     return -1;
 }
 
-bool EnWf_ApplyNetworkAIState(Actor* actor, int16_t actionId, int16_t action, int16_t animationId,
+bool EnWf_ApplyNetworkAIState(Actor* actor, int16_t actionId, int32_t action, int16_t animationId,
                               uint8_t mode, float startFrame, float endFrame, float curFrame,
                               float playSpeed, float morphWeight, float morphRate, uint8_t movementFlags,
                               int16_t prevRot, const Vec3s* prevTransl, const Vec3s* baseTransl,

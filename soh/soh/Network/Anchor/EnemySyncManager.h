@@ -91,6 +91,7 @@ class EnemySyncManager {
     bool IsCurrentAuthority() const;
     bool IsActiveSharedEnemyEncounter() const;
     std::string GetSpawnerEntityId(const Actor* actor) const;
+    bool HasAuthoritativeSpawnerCounters(const std::string& parentEntityId) const;
     bool RegisterTektite(Actor* actor, bool dynamicSpawn, const std::string& parentEntityId);
     bool SpawnDynamicTektite(Entry& entry, const nlohmann::json& state);
     void BeginAuthorityTakeover(PlayState* play);

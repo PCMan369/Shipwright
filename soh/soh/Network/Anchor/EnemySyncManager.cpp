@@ -932,7 +932,8 @@ void EnemySyncManager::RegisterCurrentTektite(PlayState* play) {
     }
 
     for (auto& [entityId, entry] : mEntries) {
-        if (entry.dynamicSpawn && entry.actor == nullptr && !entry.latestState.empty() && !entry.removed) {
+        if (entry.family == EnemySyncFamily::Tektite && entry.dynamicSpawn && entry.actor == nullptr &&
+            !entry.latestState.empty() && !entry.removed) {
             if (SpawnDynamicTektite(entry, entry.latestState)) ApplyTektiteState(entry);
         }
     }

@@ -868,6 +868,153 @@ void EnemySyncManager::OnSceneSpawnActors() {
     if (gPlayState != nullptr) Update(gPlayState);
 }
 
+json EnemySyncManager::BuildCommonState(const Entry& entry) const {
+    if (entry.actor == nullptr) {
+        json state = entry.latestState.is_object() ? entry.latestState : json::object();
+        state["entityId"] = entry.entityId;
+        state["family"] = static_cast<uint8_t>(entry.family);
+        state["variant"] = entry.variant;
+        state["epoch"] = mAreaEpoch;
+        state["sequence"] = entry.sequence + 1;
+        state["defeated"] = entry.defeated;
+        state["removed"] = entry.removed;
+        state["dynamicSpawn"] = entry.dynamicSpawn;
+        state["parentEntityId"] = entry.parentEntityId;
+        return state;
+    }
+
+    const Actor* actor = entry.actor;
+    json state;
+    state["entityId"] = entry.entityId;
+    state["family"] = static_cast<uint8_t>(entry.family);
+    state["variant"] = entry.variant;
+    state["epoch"] = mAreaEpoch;
+    state["sequence"] = entry.sequence + 1;
+    state["defeated"] = entry.defeated;
+    state["removed"] = entry.removed;
+    state["dynamicSpawn"] = entry.dynamicSpawn;
+    state["parentEntityId"] = entry.parentEntityId;
+    state["health"] = actor->colChkInfo.health;
+    state["worldPos"] = WriteVec3f(actor->world.pos);
+    state["worldRot"] = WriteVec3s(actor->world.rot);
+    state["shapeRot"] = WriteVec3s(actor->shape.rot);
+    state["homePos"] = WriteVec3f(actor->home.pos);
+    state["homeRot"] = WriteVec3s(actor->home.rot);
+    state["velocity"] = WriteVec3f(actor->velocity);
+    state["scale"] = WriteVec3f(actor->scale);
+    state["speedXZ"] = actor->speedXZ;
+    state["gravity"] = actor->gravity;
+    state["shapeYOffset"] = actor->shape.yOffset;
+    state["yawTowardsPlayer"] = actor->yawTowardsPlayer;
+    state["colorFilterTimer"] = actor->colorFilterTimer;
+    state["colorFilterParams"] = actor->colorFilterParams;
+
+    json outcomes = json::object();
+    for (const auto& [requestId, accepted] : entry.seenRequests) outcomes[requestId] = accepted;
+    state["requestOutcomes"] = std::move(outcomes);
+
+    if (entry.dynamicSpawn && !entry.parentEntityId.empty() && gPlayState != nullptr) {
+        for (Actor* spawner = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].first; spawner != nullptr;
+             spawner = spawner->next) {
+            if (GetSpawnerEntityId(spawner) != entry.parentEntityId) continue;
+            const EnEncount1* parent = reinterpret_cast<const EnEncount1*>(spawner);
+            state["spawnerCurNumSpawn"] = parent->curNumSpawn;
+            state["spawnerTotalNumSpawn"] = parent->totalNumSpawn;
+            state["spawnerFieldSpawnTimer"] = parent->fieldSpawnTimer;
+            break;
+        }
+    }
+    return state;
+}
+
+json EnemySyncManager::BuildState(const Entry& entry) const {
+    if (entry.family == EnemySyncFamily::Tektite) return BuildTektiteState(entry);
+
+    json state = BuildCommonState(entry);
+    if (entry.actor == nullptr) return state;
+    const EnemySyncAdapter* adapter = FindEnemyAdapter(entry.family);
+    if (adapter == nullptr || adapter->captureState == nullptr) return state;
+    json actorState = adapter->captureState(entry.actor);
+    if (actorState.is_object()) {
+        for (auto it = actorState.begin(); it != actorState.end(); ++it) state[it.key()] = it.value();
+    }
+    return state;
+}
+
+bool EnemySyncManager::ApplyCommonState(Entry& entry, const json& state) {
+    if (entry.actor == nullptr || !state.is_object() ||
+        state.value("entityId", std::string()) != entry.entityId ||
+        state.value("epoch", static_cast<uint64_t>(0)) != mAreaEpoch || entry.localDeathStarted) {
+        return false;
+    }
+
+    EnemySyncProtocol::ApplyLifecycle(state.value("defeated", false), state.value("removed", false),
+                                      entry.defeated, entry.removed);
+    entry.dynamicSpawn = state.value("dynamicSpawn", entry.dynamicSpawn);
+    entry.parentEntityId = state.value("parentEntityId", entry.parentEntityId);
+    entry.variant = state.value("variant", entry.variant);
+
+    if (entry.removed) {
+        Actor* removedActor = entry.actor;
+        Actor_Kill(removedActor);
+        mActorToEntity.erase(removedActor);
+        ObjectExtension::GetInstance().Remove<EnemySyncActorData>(removedActor);
+        entry.actor = nullptr;
+        return false;
+    }
+
+    if (state.contains("worldPos") && !ReadVec3f(state["worldPos"], &entry.actor->world.pos)) return false;
+    if (state.contains("worldRot")) ReadVec3s(state["worldRot"], &entry.actor->world.rot);
+    if (state.contains("shapeRot")) ReadVec3s(state["shapeRot"], &entry.actor->shape.rot);
+    if (state.contains("homePos")) ReadVec3f(state["homePos"], &entry.actor->home.pos);
+    if (state.contains("homeRot")) ReadVec3s(state["homeRot"], &entry.actor->home.rot);
+    if (state.contains("velocity")) ReadVec3f(state["velocity"], &entry.actor->velocity);
+    if (state.contains("scale")) ReadVec3f(state["scale"], &entry.actor->scale);
+    entry.actor->colChkInfo.health = state.value("health", entry.actor->colChkInfo.health);
+    entry.actor->speedXZ = state.value("speedXZ", entry.actor->speedXZ);
+    entry.actor->gravity = state.value("gravity", entry.actor->gravity);
+    entry.actor->shape.yOffset = state.value("shapeYOffset", entry.actor->shape.yOffset);
+    entry.actor->yawTowardsPlayer = state.value("yawTowardsPlayer", entry.actor->yawTowardsPlayer);
+    entry.actor->colorFilterTimer = state.value("colorFilterTimer", entry.actor->colorFilterTimer);
+    entry.actor->colorFilterParams = state.value("colorFilterParams", entry.actor->colorFilterParams);
+
+    if (state.contains("requestOutcomes") && state["requestOutcomes"].is_object()) {
+        for (auto it = state["requestOutcomes"].begin(); it != state["requestOutcomes"].end(); ++it) {
+            if (it.value().is_boolean()) entry.seenRequests[it.key()] = it.value().get<bool>();
+        }
+    }
+
+    if (entry.dynamicSpawn && !entry.parentEntityId.empty() && gPlayState != nullptr) {
+        for (Actor* spawner = gPlayState->actorCtx.actorLists[ACTORCAT_PROP].first; spawner != nullptr;
+             spawner = spawner->next) {
+            if (GetSpawnerEntityId(spawner) != entry.parentEntityId) continue;
+            EnEncount1* parent = reinterpret_cast<EnEncount1*>(spawner);
+            parent->curNumSpawn = state.value("spawnerCurNumSpawn", parent->curNumSpawn);
+            parent->totalNumSpawn = state.value("spawnerTotalNumSpawn", parent->totalNumSpawn);
+            parent->fieldSpawnTimer = state.value("spawnerFieldSpawnTimer", parent->fieldSpawnTimer);
+            break;
+        }
+    }
+    return true;
+}
+
+void EnemySyncManager::ApplyState(Entry& entry) {
+    if (entry.family == EnemySyncFamily::Tektite) {
+        ApplyTektiteState(entry);
+        return;
+    }
+    if (entry.actor == nullptr || entry.localDeathStarted) return;
+    const json& state = entry.latestState;
+    if (!ApplyCommonState(entry, state)) return;
+
+    const EnemySyncAdapter* adapter = FindEnemyAdapter(entry.family);
+    if (adapter == nullptr || adapter->applyState == nullptr ||
+        !adapter->applyState(entry.actor, state, IsCurrentAuthority())) {
+        return;
+    }
+    if (entry.defeated) entry.localDeathStarted = true;
+}
+
 json EnemySyncManager::BuildTektiteState(const Entry& entry) const {
     json state;
     if (entry.actor == nullptr) {

@@ -9,6 +9,7 @@
 #include "overlays/actors/ovl_En_Encount1/z_en_encount1.h"
 #include "objects/object_wf/object_wf.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
+#include "soh/Network/Anchor/EnemySyncManager.h"
 #include <libultraship/bridge/consolevariablebridge.h>
 
 #define FLAGS (ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE | ACTOR_FLAG_UPDATE_CULLING_DISABLED)
@@ -1498,3 +1499,110 @@ s32 EnWf_DodgeRanged(PlayState* play, EnWf* this) {
 
     return false;
 }
+
+/* Network adapter helpers. Only stable action/animation IDs cross the wire. */
+static EnWfActionFunc EnWf_NetworkActionFromId(int16_t actionId) {
+    static EnWfActionFunc actions[] = {
+        EnWf_WaitToAppear, EnWf_Wait, EnWf_RunAtPlayer, EnWf_SearchForPlayer,
+        EnWf_RunAroundPlayer, EnWf_Slash, EnWf_RecoilFromBlockedSlash, EnWf_BackflipAway,
+        EnWf_Stunned, EnWf_Damaged, EnWf_SomersaultAndAttack, EnWf_Blocking,
+        EnWf_Sidestep, EnWf_Die,
+    };
+    if (actionId < 0 || actionId >= (int16_t)ARRAY_COUNT(actions)) return NULL;
+    return actions[actionId];
+}
+
+static AnimationHeader* EnWf_NetworkAnimationFromId(int16_t animationId) {
+    switch (animationId) {
+        case 0: return &gWolfosWaitingAnim;
+        case 1: return &gWolfosRearingUpFallingOverAnim;
+        case 2: return &gWolfosRunningAnim;
+        case 3: return &gWolfosSidesteppingAnim;
+        case 4: return &gWolfosSlashingAnim;
+        case 5: return &gWolfosBackflippingAnim;
+        case 6: return &gWolfosDamagedAnim;
+        case 7: return &gWolfosBlockingAnim;
+        default: return NULL;
+    }
+}
+
+int16_t EnWf_GetNetworkActionId(Actor* actor) {
+    if (actor == NULL || actor->id != ACTOR_EN_WF) return -1;
+    EnWf* this = (EnWf*)actor;
+    for (int16_t id = 0; id < 14; ++id) {
+        if (EnWf_NetworkActionFromId(id) == this->actionFunc) return id;
+    }
+    return -1;
+}
+
+int16_t EnWf_GetNetworkAnimationId(Actor* actor) {
+    if (actor == NULL || actor->id != ACTOR_EN_WF) return -1;
+    EnWf* this = (EnWf*)actor;
+    for (int16_t id = 0; id < 8; ++id) {
+        if (EnWf_NetworkAnimationFromId(id) == this->skelAnime.animation) return id;
+    }
+    return -1;
+}
+
+bool EnWf_ApplyNetworkAIState(Actor* actor, int16_t actionId, int16_t action, int16_t animationId,
+                              uint8_t mode, float startFrame, float endFrame, float curFrame,
+                              float playSpeed, float morphWeight, float morphRate, uint8_t movementFlags,
+                              int16_t prevRot, const Vec3s* prevTransl, const Vec3s* baseTransl,
+                              bool rebuildUpdateFunc) {
+    if (actor == NULL || actor->id != ACTOR_EN_WF || mode > ANIMMODE_LOOP_PARTIAL_INTERP) return false;
+    EnWf* this = (EnWf*)actor;
+    EnWfActionFunc actionFunc = EnWf_NetworkActionFromId(actionId);
+    AnimationHeader* animation = EnWf_NetworkAnimationFromId(animationId);
+    if (actionFunc == NULL || animation == NULL) return false;
+
+    this->actionFunc = actionFunc;
+    this->action = action;
+    if (rebuildUpdateFunc) {
+        Animation_Change(&this->skelAnime, animation, playSpeed, startFrame, endFrame, (AnimationMode)mode, 0.0f);
+    } else {
+        this->skelAnime.animation = animation;
+    }
+    this->skelAnime.mode = mode;
+    this->skelAnime.startFrame = startFrame;
+    this->skelAnime.endFrame = endFrame;
+    this->skelAnime.curFrame = curFrame;
+    this->skelAnime.playSpeed = playSpeed;
+    this->skelAnime.morphWeight = morphWeight;
+    this->skelAnime.morphRate = morphRate;
+    this->skelAnime.movementFlags = movementFlags;
+    this->skelAnime.prevRot = prevRot;
+    if (prevTransl != NULL) this->skelAnime.prevTransl = *prevTransl;
+    if (baseTransl != NULL) this->skelAnime.baseTransl = *baseTransl;
+    this->colliderSpheres.base.acFlags &= ~(AC_HIT | AC_BOUNCED);
+    this->colliderSpheres.base.atFlags &= ~(AT_HIT);
+    this->colliderCylinderBody.base.acFlags &= ~AC_HIT;
+    this->colliderCylinderTail.base.acFlags &= ~AC_HIT;
+    actor->colChkInfo.damage = 0;
+    actor->colChkInfo.damageEffect = 0;
+    return true;
+}
+
+bool EnWf_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint8_t damageEffect,
+                             bool bodyHit, bool tailHit, int16_t hitYaw, bool attackBounced) {
+    if (actor == NULL || play == NULL || actor->id != ACTOR_EN_WF || actor->colChkInfo.health == 0) return false;
+    EnWf* this = (EnWf*)actor;
+
+    if (attackBounced) {
+        this->colliderSpheres.base.atFlags |= AT_BOUNCED;
+        return true;
+    }
+    if (!bodyHit && !tailHit) return false;
+
+    const int16_t previousYaw = actor->yawTowardsPlayer;
+    actor->yawTowardsPlayer = hitYaw;
+    actor->colChkInfo.damage = damage;
+    actor->colChkInfo.damageEffect = damageEffect;
+    if (bodyHit) this->colliderCylinderBody.base.acFlags |= AC_HIT;
+    if (tailHit) this->colliderCylinderTail.base.acFlags |= AC_HIT;
+    EnWf_UpdateDamage(this, play);
+    actor->yawTowardsPlayer = previousYaw;
+    actor->colChkInfo.damage = 0;
+    actor->colChkInfo.damageEffect = 0;
+    return true;
+}
+

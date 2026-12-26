@@ -51,6 +51,8 @@ typedef struct {
     u8 buttonItem0;
     s8 itemAction;
     s8 heldItemAction;
+    s8 meleeWeaponState = 0;
+    s8 meleeWeaponAnimation = 0;
     u8 modelGroup;
     s8 invincibilityTimer;
     f32 unk_85C;

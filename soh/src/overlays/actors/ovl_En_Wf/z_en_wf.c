@@ -1342,11 +1342,9 @@ void EnWf_Update(Actor* thisx, PlayState* play) {
         CollisionCheck_SetAC(play, &play->colChkCtx, &this->colliderSpheres.base);
     }
 
-    if (this->slashStatus > 0) {
+    if (!skipLocalAI && this->slashStatus > 0) {
         if (!(this->colliderSpheres.base.atFlags & AT_BOUNCED)) {
-            if (!skipLocalAI) {
-                CollisionCheck_SetAT(play, &play->colChkCtx, &this->colliderSpheres.base);
-            }
+            CollisionCheck_SetAT(play, &play->colChkCtx, &this->colliderSpheres.base);
         } else {
             EnWf_SetupRecoilFromBlockedSlash(this);
         }

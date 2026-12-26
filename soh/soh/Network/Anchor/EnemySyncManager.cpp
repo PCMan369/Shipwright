@@ -1247,9 +1247,8 @@ bool EnemySyncManager::IsActiveRegisteredAttacker(const Actor* actor) const {
                    reinterpret_cast<const EnTite*>(actor)->action >= 6;
         case EnemySyncFamily::DekuBaba:
             return actor->id == ACTOR_EN_DEKUBABA &&
-                   reinterpret_cast<const EnDekubaba*>(actor)->actionFunc != nullptr &&
-                   reinterpret_cast<const EnDekubaba*>(actor)->collider.base.atFlags != 0 &&
-                   reinterpret_cast<const EnDekubaba*>(actor)->actor.colChkInfo.health > 0;
+                   reinterpret_cast<const EnDekubaba*>(actor)->actionFunc == EnDekubaba_Lunge &&
+                   actor->colChkInfo.health > 0;
         case EnemySyncFamily::Wolfos:
             return actor->id == ACTOR_EN_WF && reinterpret_cast<const EnWf*>(actor)->slashStatus > 0;
         default:

@@ -88,4 +88,20 @@ typedef enum {
     /* 1 */ WOLFOS_WHITE
 } EnWfType;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+bool EnWf_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint8_t damageEffect,
+                             bool bodyHit, bool tailHit, int16_t hitYaw, bool attackBounced);
+int16_t EnWf_GetNetworkActionId(Actor* actor);
+int16_t EnWf_GetNetworkAnimationId(Actor* actor);
+bool EnWf_ApplyNetworkAIState(Actor* actor, int16_t actionId, int16_t action, int16_t animationId,
+                              uint8_t mode, float startFrame, float endFrame, float curFrame,
+                              float playSpeed, float morphWeight, float morphRate, uint8_t movementFlags,
+                              int16_t prevRot, const Vec3s* prevTransl, const Vec3s* baseTransl,
+                              bool rebuildUpdateFunc);
+#ifdef __cplusplus
+}
+#endif
+
 #endif

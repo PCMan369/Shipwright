@@ -89,7 +89,7 @@ class EnemySyncManager {
     bool IsSimulationCandidate(uint32_t clientId) const;
     bool IsAreaMember(uint32_t clientId) const;
     bool IsCurrentAuthority() const;
-    bool IsActiveTektiteEncounter() const;
+    bool IsActiveSharedEnemyEncounter() const;
     std::string GetSpawnerEntityId(const Actor* actor) const;
     bool RegisterTektite(Actor* actor, bool dynamicSpawn, const std::string& parentEntityId);
     bool SpawnDynamicTektite(Entry& entry, const nlohmann::json& state);

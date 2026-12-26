@@ -92,7 +92,7 @@ bool MatchWolfos(const Actor* actor, int16_t* variant) {
 }
 
 bool TektiteIsAttacking(const Actor* actor) {
-    return actor != nullptr && actor->id == ACTOR_EN_TITE &&
+    return actor != nullptr && actor->id == ACTOR_EN_TITE && actor->colChkInfo.health > 0 &&
            reinterpret_cast<const EnTite*>(actor)->action >= 6;
 }
 
@@ -103,7 +103,7 @@ bool DekuBabaIsAttacking(const Actor* actor) {
 }
 
 bool WolfosIsAttacking(const Actor* actor) {
-    return actor != nullptr && actor->id == ACTOR_EN_WF &&
+    return actor != nullptr && actor->id == ACTOR_EN_WF && actor->colChkInfo.health > 0 &&
            reinterpret_cast<const EnWf*>(actor)->slashStatus > 0;
 }
 

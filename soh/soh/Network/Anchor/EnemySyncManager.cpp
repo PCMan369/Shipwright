@@ -1639,7 +1639,8 @@ void EnemySyncManager::RetryPendingDamageRequests(Entry& entry, uint32_t current
 }
 
 void EnemySyncManager::HandleDamageRequest(const json& payload) {
-    if (!IsCurrentAuthority() || payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
+    if (!IsCurrentAuthority() || gPlayState == nullptr ||
+        payload.value("scene", static_cast<int16_t>(-1)) != mScene ||
         payload.value("room", static_cast<int8_t>(-1)) != mRoom ||
         payload.value("epoch", static_cast<uint64_t>(0)) != mAreaEpoch ||
         payload.value("authorityTerm", static_cast<uint64_t>(0)) != mAuthorityTerm) {
@@ -1647,16 +1648,12 @@ void EnemySyncManager::HandleDamageRequest(const json& payload) {
     }
 
     const uint32_t senderId = payload.value("clientId", static_cast<uint32_t>(0));
-    if (senderId == 0 || senderId == Anchor::Instance->ownClientId || !IsSimulationCandidate(senderId)) {
-        return;
-    }
+    if (senderId == 0 || senderId == Anchor::Instance->ownClientId || !IsSimulationCandidate(senderId)) return;
 
     const std::string entityId = payload.value("entityId", std::string());
     const std::string requestId = payload.value("requestId", std::string());
     auto it = mEntries.find(entityId);
-    if (it == mEntries.end() || requestId.empty()) {
-        return;
-    }
+    if (it == mEntries.end() || requestId.empty()) return;
 
     Entry& entry = it->second;
     bool previousAccepted = false;
@@ -1665,27 +1662,27 @@ void EnemySyncManager::HandleDamageRequest(const json& payload) {
         return;
     }
 
-    if (entry.defeated || entry.removed || entry.epoch != mAreaEpoch || entry.actor == nullptr) {
-        RememberRequest(entry, requestId, false);
-        SendStateUpdate(entry, requestId, false);
-        return;
-    }
-
+    const uint8_t familyValue = payload.value("family", static_cast<uint8_t>(EnemySyncFamily::Tektite));
+    const int16_t variant = payload.value("variant", entry.variant);
     const int damage = payload.value("damage", 0);
     const int effect = payload.value("damageEffect", -1);
-    if (damage < 0 || damage > 8 || effect < 0 || effect > 255) {
+    const json hitContext = payload.value("hitContext", json::object());
+    const EnemySyncAdapter* adapter = FindEnemyAdapter(entry.family);
+    if (entry.defeated || entry.removed || entry.epoch != mAreaEpoch || entry.actor == nullptr ||
+        familyValue != static_cast<uint8_t>(entry.family) || variant != entry.variant || adapter == nullptr ||
+        adapter->applyDamage == nullptr || damage < 0 || damage > 8 || effect < 0 || effect > 255 ||
+        !hitContext.is_object()) {
         RememberRequest(entry, requestId, false);
         SendStateUpdate(entry, requestId, false);
         return;
     }
 
-    const bool accepted =
-        EnTite_ApplyNetworkDamage(entry.actor, gPlayState, static_cast<int16_t>(damage), static_cast<uint8_t>(effect));
+    json damagePayload = payload;
+    damagePayload["hitContext"] = hitContext;
+    const bool accepted = adapter->applyDamage(entry.actor, gPlayState, damagePayload);
     RememberRequest(entry, requestId, accepted);
 
-    if (accepted && entry.actor->colChkInfo.health == 0) {
-        entry.defeated = true;
-    }
+    if (accepted && entry.actor->colChkInfo.health == 0) entry.defeated = true;
     SendStateUpdate(entry, requestId, accepted);
 }
 
@@ -1735,8 +1732,8 @@ void EnemySyncManager::HandlePacket(const std::string& type, const json& payload
     }
 }
 
-void EnemySyncManager::SendDamageRequest(Entry& entry, Actor* actor) {
-    if (Anchor::Instance == nullptr || !Anchor::Instance->isConnected || entry.epoch == 0 ||
+void EnemySyncManager::SendDamageRequest(Entry& entry, Actor* actor, const json& hitContext) {
+    if (Anchor::Instance == nullptr || !Anchor::Instance->isConnected || actor == nullptr || entry.epoch == 0 ||
         entry.pendingRequests.size() >= 4) {
         return;
     }
@@ -1752,8 +1749,11 @@ void EnemySyncManager::SendDamageRequest(Entry& entry, Actor* actor) {
     payload["authorityTerm"] = mAuthorityTerm;
     payload["entityId"] = entry.entityId;
     payload["requestId"] = requestId;
+    payload["family"] = static_cast<uint8_t>(entry.family);
+    payload["variant"] = entry.variant;
     payload["damage"] = actor->colChkInfo.damage;
     payload["damageEffect"] = actor->colChkInfo.damageEffect;
+    payload["hitContext"] = hitContext.is_object() ? hitContext : json::object();
     payload["quiet"] = true;
 
     PendingDamageRequest pending;
@@ -1878,19 +1878,9 @@ bool EnemySyncManager::IsActiveRegisteredAttacker(const Actor* actor) const {
     if (entry.actor != actor || entry.epoch != mAreaEpoch || entry.defeated || entry.removed ||
         entry.localDeathStarted) return false;
 
-    switch (entry.family) {
-        case EnemySyncFamily::Tektite:
-            return actor->id == ACTOR_EN_TITE &&
-                   reinterpret_cast<const EnTite*>(actor)->action >= 6;
-        case EnemySyncFamily::DekuBaba:
-            return actor->id == ACTOR_EN_DEKUBABA &&
-                   reinterpret_cast<const EnDekubaba*>(actor)->actionFunc == EnDekubaba_Lunge &&
-                   actor->colChkInfo.health > 0;
-        case EnemySyncFamily::Wolfos:
-            return actor->id == ACTOR_EN_WF && reinterpret_cast<const EnWf*>(actor)->slashStatus > 0;
-        default:
-            return false;
-    }
+    const EnemySyncAdapter* adapter = FindEnemyAdapter(entry.family);
+    return adapter != nullptr && adapter->matches(actor, nullptr) && adapter->isAttacking != nullptr &&
+           adapter->isAttacking(actor);
 }
 
 bool EnemySyncManager::ShouldDummyAcceptEnemyCollision(const Actor* actor, uint32_t clientId) const {
@@ -1946,24 +1936,87 @@ bool EnemySyncManager::ShouldSkipSpawner(const Actor* spawner) const {
 }
 
 bool EnemySyncManager::BeforeActorUpdateInternal(Actor* actor, PlayState* play) {
-    const auto actorIt = mActorToEntity.find(actor);
-    if (actorIt != mActorToEntity.end()) {
-        const auto entryIt = mEntries.find(actorIt->second);
-        if (entryIt != mEntries.end() && entryIt->second.family == EnemySyncFamily::Tektite) {
-            return BeforeTektiteUpdate(actor, play);
-        }
+    if (mResetRequested.exchange(false, std::memory_order_acq_rel) || Anchor::Instance == nullptr ||
+        !Anchor::Instance->isConnected) {
+        Reset();
+        return false;
     }
-    return false;
+    if (actor == nullptr || play == nullptr) return false;
+
+    auto actorIt = mActorToEntity.find(actor);
+    if (actorIt == mActorToEntity.end()) {
+        int16_t variant = 0;
+        const EnemySyncAdapter* adapter = FindEnemyAdapter(actor, &variant);
+        if (adapter != nullptr && adapter->family == EnemySyncFamily::DekuBaba && actor->parent == nullptr) {
+            RegisterActor(actor, false, {});
+        } else if (adapter != nullptr && adapter->family == EnemySyncFamily::Wolfos) {
+            const std::string parentId = actor->parent != nullptr ? GetSpawnerEntityId(actor->parent) : std::string();
+            if (!parentId.empty() && IsCurrentAuthority()) RegisterActor(actor, true, parentId);
+            else if (actor->parent == nullptr) RegisterActor(actor, false, {});
+        }
+        actorIt = mActorToEntity.find(actor);
+    }
+    if (actorIt == mActorToEntity.end()) return false;
+
+    const auto entryIt = mEntries.find(actorIt->second);
+    if (entryIt == mEntries.end()) return false;
+    Entry& entry = entryIt->second;
+
+    if (entry.family == EnemySyncFamily::Tektite) return BeforeTektiteUpdate(actor, play);
+    if (IsCurrentAuthority()) return false;
+
+    // A follower waits for the first authoritative record before freezing its
+    // local simulation. This avoids making actors disappear during discovery.
+    if (entry.latestState.is_null() || entry.latestState.empty()) return mSnapshotReceived;
+
+    const EnemySyncAdapter* adapter = FindEnemyAdapter(entry.family);
+    if (adapter == nullptr || !adapter->matches(actor, nullptr)) return false;
+
+    if (!entry.defeated && !entry.removed && !entry.localDeathStarted && adapter->collectHit != nullptr) {
+        json hitContext = json::object();
+        if (adapter->collectHit(actor, play, hitContext)) {
+            SendDamageRequest(entry, actor, hitContext);
+        }
+        if (adapter->clearHit != nullptr) adapter->clearHit(actor);
+    }
+
+    if (entry.removed) {
+        if (!entry.localDeathStarted) {
+            entry.localDeathStarted = true;
+            Actor_Kill(actor);
+        }
+        return true;
+    }
+
+    // Once the authority marks an enemy defeated, its native death action must
+    // continue locally so the normal animation/effects/cleanup can complete.
+    if (entry.defeated && !entry.localDeathStarted) {
+        ApplyState(entry);
+        if (!entry.localDeathStarted) return true;
+    }
+    if (entry.localDeathStarted) return false;
+
+    // The authority owns AI/movement/attack collision; followers retain their
+    // local AC/OC registration in the actor's Update wrapper so players can hit it.
+    return true;
 }
 
 void EnemySyncManager::AfterActorUpdateInternal(Actor* actor, PlayState* play) {
     const auto actorIt = mActorToEntity.find(actor);
-    if (actorIt != mActorToEntity.end()) {
-        const auto entryIt = mEntries.find(actorIt->second);
-        if (entryIt != mEntries.end() && entryIt->second.family == EnemySyncFamily::Tektite) {
-            AfterTektiteUpdate(actor, play);
-        }
+    if (actorIt == mActorToEntity.end()) return;
+    const auto entryIt = mEntries.find(actorIt->second);
+    if (entryIt == mEntries.end()) return;
+
+    Entry& entry = entryIt->second;
+    if (entry.family == EnemySyncFamily::Tektite) {
+        AfterTektiteUpdate(actor, play);
+        return;
     }
+    if (!IsCurrentAuthority() || actor == nullptr || play == nullptr ||
+        (play->gameplayFrames % kStateUpdateFrameInterval) != 0 || entry.removed) return;
+
+    if (actor->colChkInfo.health == 0) entry.defeated = true;
+    SendStateUpdate(entry);
 }
 
 bool EnemySyncManager::BeforeTektiteUpdate(Actor* actor, PlayState* play) {

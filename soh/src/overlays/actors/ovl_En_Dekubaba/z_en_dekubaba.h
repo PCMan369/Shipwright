@@ -32,4 +32,19 @@ typedef struct EnDekubaba {
     /* 0x0258 */ ColliderJntSphElement colliderElements[7];
 } EnDekubaba; // size = 0x0418
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+bool EnDekubaba_ApplyNetworkDamage(Actor* actor, PlayState* play, int16_t damage, uint8_t damageEffect,
+                                   uint8_t dropFlag);
+int16_t EnDekubaba_GetNetworkActionId(Actor* actor);
+int16_t EnDekubaba_GetNetworkAnimationId(Actor* actor);
+bool EnDekubaba_ApplyNetworkAIState(Actor* actor, int16_t actionId, int16_t animationId, uint8_t mode,
+                                    float startFrame, float endFrame, float curFrame, float playSpeed,
+                                    float morphWeight, float morphRate, uint8_t movementFlags, int16_t prevRot,
+                                    const Vec3s* prevTransl, const Vec3s* baseTransl, bool rebuildUpdateFunc);
+#ifdef __cplusplus
+}
+#endif
+
 #endif

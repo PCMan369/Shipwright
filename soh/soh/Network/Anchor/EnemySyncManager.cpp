@@ -63,6 +63,8 @@ json WriteVec3s(const Vec3s& value) {
 struct EnemySyncAdapter {
     EnemySyncFamily family;
     bool (*matches)(const Actor*, int16_t* variant);
+    json (*captureState)(const Actor*);
+    bool (*applyState)(Actor*, const json&, bool rebuildUpdateFunc);
     bool (*isAttacking)(const Actor*);
     bool (*collectHit)(Actor*, PlayState*, json& hitContext);
     void (*clearHit)(Actor*);
@@ -194,13 +196,176 @@ bool WolfosApplyDamage(Actor* actor, PlayState* play, const json& payload) {
                                    bodyHit, tailHit, static_cast<int16_t>(hitYaw), attackBounced);
 }
 
+void CaptureSkelAnimationState(json& state, const SkelAnime& skelAnime) {
+    state["animationMode"] = skelAnime.mode;
+    state["animationStartFrame"] = skelAnime.startFrame;
+    state["animationEndFrame"] = skelAnime.endFrame;
+    state["animationCurFrame"] = skelAnime.curFrame;
+    state["animationPlaySpeed"] = skelAnime.playSpeed;
+    state["animationMorphWeight"] = skelAnime.morphWeight;
+    state["animationMorphRate"] = skelAnime.morphRate;
+    state["animationMovementFlags"] = skelAnime.movementFlags;
+    state["animationPrevRot"] = skelAnime.prevRot;
+    state["animationPrevTransl"] = WriteVec3s(skelAnime.prevTransl);
+    state["animationBaseTransl"] = WriteVec3s(skelAnime.baseTransl);
+}
+
+bool ApplySkelAnimationState(Actor* actor, const json& state, int16_t actionId, int16_t animationId,
+                             bool rebuildUpdateFunc, bool isDekuBaba) {
+    Vec3s previousTranslation{};
+    Vec3s baseTranslation{};
+    if (state.contains("animationPrevTransl")) ReadVec3s(state["animationPrevTransl"], &previousTranslation);
+    if (state.contains("animationBaseTransl")) ReadVec3s(state["animationBaseTransl"], &baseTranslation);
+    const uint8_t mode = state.value("animationMode", static_cast<uint8_t>(ANIMMODE_LOOP));
+    const float startFrame = state.value("animationStartFrame", 0.0f);
+    const float endFrame = state.value("animationEndFrame", 0.0f);
+    const float curFrame = state.value("animationCurFrame", 0.0f);
+    const float playSpeed = state.value("animationPlaySpeed", 1.0f);
+    const float morphWeight = state.value("animationMorphWeight", 0.0f);
+    const float morphRate = state.value("animationMorphRate", 0.0f);
+    const uint8_t movementFlags = state.value("animationMovementFlags", static_cast<uint8_t>(0));
+    const int16_t prevRot = state.value("animationPrevRot", static_cast<int16_t>(0));
+    if (isDekuBaba) {
+        return EnDekubaba_ApplyNetworkAIState(actor, actionId, animationId, mode, startFrame, endFrame, curFrame,
+                                              playSpeed, morphWeight, morphRate, movementFlags, prevRot,
+                                              &previousTranslation, &baseTranslation, rebuildUpdateFunc);
+    }
+    const int32_t action = state.value("action", static_cast<int32_t>(0));
+    return EnWf_ApplyNetworkAIState(actor, actionId, static_cast<int16_t>(action), animationId, mode,
+                                   startFrame, endFrame, curFrame, playSpeed, morphWeight, morphRate,
+                                   movementFlags, prevRot, &previousTranslation, &baseTranslation,
+                                   rebuildUpdateFunc);
+}
+
+json CaptureDekuBabaState(const Actor* actor) {
+    json state;
+    const EnDekubaba* baba = reinterpret_cast<const EnDekubaba*>(actor);
+    state["actionFuncId"] = EnDekubaba_GetNetworkActionId(const_cast<Actor*>(actor));
+    state["animationId"] = EnDekubaba_GetNetworkAnimationId(const_cast<Actor*>(actor));
+    state["timer"] = baba->timer;
+    state["targetSwayAngle"] = baba->targetSwayAngle;
+    state["stemSectionAngles"] = json::array();
+    for (int i = 0; i < 3; ++i) state["stemSectionAngles"].push_back(baba->stemSectionAngle[i]);
+    state["colliderAcFlags"] = baba->collider.base.acFlags & (AC_ON | AC_HARD);
+    state["colliderColType"] = baba->collider.base.colType;
+    CaptureSkelAnimationState(state, baba->skelAnime);
+    json joints = json::array();
+    json morphs = json::array();
+    for (int i = 0; i < 8; ++i) {
+        joints.push_back(WriteVec3s(baba->jointTable[i]));
+        morphs.push_back(WriteVec3s(baba->morphTable[i]));
+    }
+    state["jointTable"] = std::move(joints);
+    state["morphTable"] = std::move(morphs);
+    return state;
+}
+
+bool ApplyDekuBabaState(Actor* actor, const json& state, bool rebuildUpdateFunc) {
+    if (actor == nullptr || actor->id != ACTOR_EN_DEKUBABA) return false;
+    const int actionId = state.value("actionFuncId", -1);
+    const int animationId = state.value("animationId", -1);
+    if (actionId < 0 || actionId >= 14 || animationId < 0 || animationId > 1) return false;
+    if (!ApplySkelAnimationState(actor, state, static_cast<int16_t>(actionId),
+                                 static_cast<int16_t>(animationId), rebuildUpdateFunc, true)) return false;
+    EnDekubaba* baba = reinterpret_cast<EnDekubaba*>(actor);
+    baba->timer = state.value("timer", baba->timer);
+    baba->targetSwayAngle = state.value("targetSwayAngle", baba->targetSwayAngle);
+    if (state.contains("stemSectionAngles") && state["stemSectionAngles"].is_array() &&
+        state["stemSectionAngles"].size() == 3) {
+        for (int i = 0; i < 3; ++i) baba->stemSectionAngle[i] = state["stemSectionAngles"][i].get<int16_t>();
+    }
+    baba->collider.base.acFlags =
+        (baba->collider.base.acFlags & ~(AC_ON | AC_HARD | AC_HIT)) |
+        (state.value("colliderAcFlags", static_cast<uint32_t>(baba->collider.base.acFlags)) & (AC_ON | AC_HARD));
+    baba->collider.base.colType = state.value("colliderColType", baba->collider.base.colType);
+    auto copyPose = [](const json& source, Vec3s* target) {
+        if (!source.is_array() || source.size() != 8) return;
+        for (int i = 0; i < 8; ++i) ReadVec3s(source[i], &target[i]);
+    };
+    if (state.contains("jointTable")) copyPose(state["jointTable"], baba->jointTable);
+    if (state.contains("morphTable")) copyPose(state["morphTable"], baba->morphTable);
+    return true;
+}
+
+json CaptureWolfosState(const Actor* actor) {
+    json state;
+    const EnWf* wolfos = reinterpret_cast<const EnWf*>(actor);
+    state["actionFuncId"] = EnWf_GetNetworkActionId(const_cast<Actor*>(actor));
+    state["animationId"] = EnWf_GetNetworkAnimationId(const_cast<Actor*>(actor));
+    state["action"] = wolfos->action;
+    state["unk2E0"] = wolfos->unk_2E0;
+    state["unk2E2"] = wolfos->unk_2E2;
+    state["fireTimer"] = wolfos->fireTimer;
+    state["damageEffect"] = wolfos->damageEffect;
+    state["actionTimer"] = wolfos->actionTimer;
+    state["runSpeed"] = wolfos->runSpeed;
+    state["unk2F4"] = wolfos->unk_2F4;
+    state["slashStatus"] = wolfos->slashStatus;
+    state["unk2FA"] = wolfos->unk_2FA;
+    state["switchFlag"] = wolfos->switchFlag;
+    state["runAngle"] = wolfos->runAngle;
+    state["unk300"] = wolfos->unk_300;
+    state["eyeIndex"] = wolfos->eyeIndex;
+    state["unk4BC"] = WriteVec3f(wolfos->unk_4BC);
+    state["unk4C8"] = WriteVec3f(wolfos->unk_4C8);
+    state["unk4D4"] = WriteVec3s(wolfos->unk_4D4);
+    CaptureSkelAnimationState(state, wolfos->skelAnime);
+    json joints = json::array();
+    json morphs = json::array();
+    for (int i = 0; i < WOLFOS_LIMB_MAX; ++i) {
+        joints.push_back(WriteVec3s(wolfos->jointTable[i]));
+        morphs.push_back(WriteVec3s(wolfos->morphTable[i]));
+    }
+    state["jointTable"] = std::move(joints);
+    state["morphTable"] = std::move(morphs);
+    return state;
+}
+
+bool ApplyWolfosState(Actor* actor, const json& state, bool rebuildUpdateFunc) {
+    if (actor == nullptr || actor->id != ACTOR_EN_WF) return false;
+    const int actionId = state.value("actionFuncId", -1);
+    const int animationId = state.value("animationId", -1);
+    if (actionId < 0 || actionId >= 14 || animationId < 0 || animationId >= 8) return false;
+    if (!ApplySkelAnimationState(actor, state, static_cast<int16_t>(actionId),
+                                 static_cast<int16_t>(animationId), rebuildUpdateFunc, false)) return false;
+    EnWf* wolfos = reinterpret_cast<EnWf*>(actor);
+    wolfos->action = state.value("action", wolfos->action);
+    wolfos->unk_2E0 = state.value("unk2E0", wolfos->unk_2E0);
+    wolfos->unk_2E2 = state.value("unk2E2", wolfos->unk_2E2);
+    wolfos->fireTimer = state.value("fireTimer", wolfos->fireTimer);
+    wolfos->damageEffect = state.value("damageEffect", wolfos->damageEffect);
+    wolfos->actionTimer = state.value("actionTimer", wolfos->actionTimer);
+    wolfos->runSpeed = state.value("runSpeed", wolfos->runSpeed);
+    wolfos->unk_2F4 = state.value("unk2F4", wolfos->unk_2F4);
+    wolfos->slashStatus = state.value("slashStatus", wolfos->slashStatus);
+    wolfos->unk_2FA = state.value("unk2FA", wolfos->unk_2FA);
+    wolfos->switchFlag = state.value("switchFlag", wolfos->switchFlag);
+    wolfos->runAngle = state.value("runAngle", wolfos->runAngle);
+    wolfos->unk_300 = state.value("unk300", wolfos->unk_300);
+    wolfos->eyeIndex = state.value("eyeIndex", wolfos->eyeIndex);
+    if (state.contains("unk4BC")) ReadVec3f(state["unk4BC"], &wolfos->unk_4BC);
+    if (state.contains("unk4C8")) ReadVec3f(state["unk4C8"], &wolfos->unk_4C8);
+    if (state.contains("unk4D4")) ReadVec3s(state["unk4D4"], &wolfos->unk_4D4);
+    auto copyPose = [](const json& source, Vec3s* target) {
+        if (!source.is_array() || source.size() != WOLFOS_LIMB_MAX) return;
+        for (int i = 0; i < WOLFOS_LIMB_MAX; ++i) ReadVec3s(source[i], &target[i]);
+    };
+    if (state.contains("jointTable")) copyPose(state["jointTable"], wolfos->jointTable);
+    if (state.contains("morphTable")) copyPose(state["morphTable"], wolfos->morphTable);
+    wolfos->colliderSpheres.base.acFlags &= ~(AC_HIT | AC_BOUNCED);
+    wolfos->colliderCylinderBody.base.acFlags &= ~AC_HIT;
+    wolfos->colliderCylinderTail.base.acFlags &= ~AC_HIT;
+    wolfos->colliderSpheres.base.atFlags &= ~AT_HIT;
+    return true;
+}
+
 const EnemySyncAdapter kEnemyAdapters[] = {
-    { EnemySyncFamily::Tektite, MatchTektite, TektiteIsAttacking, TektiteCollectHit, TektiteClearHit,
-      TektiteApplyDamage },
-    { EnemySyncFamily::DekuBaba, MatchDekuBaba, DekuBabaIsAttacking, DekuBabaCollectHit, DekuBabaClearHit,
-      DekuBabaApplyDamage },
-    { EnemySyncFamily::Wolfos, MatchWolfos, WolfosIsAttacking, WolfosCollectHit, WolfosClearHit,
-      WolfosApplyDamage },
+    { EnemySyncFamily::Tektite, MatchTektite, nullptr, nullptr, TektiteIsAttacking, TektiteCollectHit,
+      TektiteClearHit, TektiteApplyDamage },
+    { EnemySyncFamily::DekuBaba, MatchDekuBaba, CaptureDekuBabaState, ApplyDekuBabaState, DekuBabaIsAttacking,
+      DekuBabaCollectHit, DekuBabaClearHit, DekuBabaApplyDamage },
+    { EnemySyncFamily::Wolfos, MatchWolfos, CaptureWolfosState, ApplyWolfosState, WolfosIsAttacking,
+      WolfosCollectHit, WolfosClearHit, WolfosApplyDamage },
 };
 
 const EnemySyncAdapter* FindEnemyAdapter(const Actor* actor, int16_t* variant = nullptr) {

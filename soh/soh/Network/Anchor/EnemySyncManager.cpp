@@ -1522,7 +1522,9 @@ void EnemySyncManager::ApplySnapshot(const json& payload) {
             entry.epoch = mAreaEpoch;
         }
         const uint8_t familyValue = state.value("family", static_cast<uint8_t>(EnemySyncFamily::Tektite));
-        const int16_t variant = state.value("variant", static_cast<int16_t>(entry.variant));
+        const int16_t defaultVariant = familyValue == static_cast<uint8_t>(EnemySyncFamily::Tektite)
+            ? TEKTITE_RED : entry.variant;
+        const int16_t variant = state.value("variant", defaultVariant);
         if (!EnemySyncProtocol::IsSupportedEnemyVariant(familyValue, variant)) continue;
         entry.family = static_cast<EnemySyncFamily>(familyValue);
         entry.variant = variant;
@@ -1568,7 +1570,9 @@ void EnemySyncManager::ApplyUpdate(const json& payload) {
     Entry& entry = mEntries[entityId];
     entry.entityId = entityId;
     const uint8_t familyValue = state.value("family", static_cast<uint8_t>(EnemySyncFamily::Tektite));
-    const int16_t variant = state.value("variant", static_cast<int16_t>(entry.variant));
+    const int16_t defaultVariant = familyValue == static_cast<uint8_t>(EnemySyncFamily::Tektite)
+        ? TEKTITE_RED : entry.variant;
+    const int16_t variant = state.value("variant", defaultVariant);
     if (!EnemySyncProtocol::IsSupportedEnemyVariant(familyValue, variant)) return;
     entry.family = static_cast<EnemySyncFamily>(familyValue);
     entry.variant = variant;

@@ -79,6 +79,19 @@ inline uint32_t SelectNearestTarget(const std::vector<TargetCandidate>& candidat
     return selectedClientId;
 }
 
+inline uint32_t SelectTargetCandidate(const std::vector<TargetCandidate>& candidates, uint32_t preferredClientId,
+                                      bool retainPreferred) {
+    if (retainPreferred && preferredClientId != 0) {
+        for (const TargetCandidate& candidate : candidates) {
+            if (candidate.clientId == preferredClientId && std::isfinite(candidate.distanceSquared) &&
+                candidate.distanceSquared >= 0.0f) {
+                return preferredClientId;
+            }
+        }
+    }
+    return SelectNearestTarget(candidates);
+}
+
 inline std::string MakeStaticEntityId(int16_t scene, int8_t room, int16_t actorListIndex, int16_t actorId,
                                       int16_t params) {
     return std::to_string(scene) + ":" + std::to_string(room) + ":" + std::to_string(actorListIndex) + ":" +

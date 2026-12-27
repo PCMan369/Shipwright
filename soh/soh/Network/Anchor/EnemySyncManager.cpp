@@ -1921,9 +1921,12 @@ bool EnemySyncManager::PrepareAITarget(Actor* actor, PlayState* play) {
             return;
         }
 
-        const f32 dx = position.x - actor->world.pos.x;
-        const f32 dy = position.y - actor->world.pos.y;
-        const f32 dz = position.z - actor->world.pos.z;
+        const Vec3f& selectionOrigin = entryIt->second.family == EnemySyncFamily::DekuBaba
+                                               ? actor->home.pos
+                                               : actor->world.pos;
+        const f32 dx = position.x - selectionOrigin.x;
+        const f32 dy = position.y - selectionOrigin.y;
+        const f32 dz = position.z - selectionOrigin.z;
         const f32 distanceSquared = (dx * dx) + (dy * dy) + (dz * dz);
         if (!std::isfinite(distanceSquared)) return;
 
@@ -1956,7 +1959,10 @@ bool EnemySyncManager::PrepareAITarget(Actor* actor, PlayState* play) {
         return false;
     }
 
-    const uint32_t targetClientId = EnemySyncProtocol::SelectNearestTarget(candidates);
+    const bool retainDekuBabaTarget =
+        entryIt->second.family == EnemySyncFamily::DekuBaba && EnDekubaba_GetNetworkActionId(actor) != 0;
+    const uint32_t targetClientId = EnemySyncProtocol::SelectTargetCandidate(
+        candidates, entryIt->second.selectedTargetClientId, retainDekuBabaTarget);
     const auto targetIt = targetPositions.find(targetClientId);
     const auto playerIt = targetPlayers.find(targetClientId);
     if (targetClientId == 0 || targetIt == targetPositions.end() || playerIt == targetPlayers.end()) {

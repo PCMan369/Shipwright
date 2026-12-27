@@ -1578,8 +1578,11 @@ void func_800906D4(PlayState* play, Player* this, Vec3f* newTipPos) {
     if (func_80090480(play, NULL, &this->meleeWeaponInfo[0], &newTipPos[0], &newBasePos[0]) &&
         !(this->stateFlags1 & PLAYER_STATE1_SHIELDING) &&
         !CVarGetInteger(CVAR_ENHANCEMENT("DisableLinkSwordTrail"), 0)) {
-        EffectBlure_AddVertex(Effect_GetByIndex(this->meleeWeaponEffectIndex), &this->meleeWeaponInfo[0].tip,
-                              &this->meleeWeaponInfo[0].base);
+        void* meleeWeaponEffect = Effect_GetByIndex(this->meleeWeaponEffectIndex);
+        if (meleeWeaponEffect != NULL) {
+            EffectBlure_AddVertex(meleeWeaponEffect, &this->meleeWeaponInfo[0].tip,
+                                  &this->meleeWeaponInfo[0].base);
+        }
     }
 
     if ((this->meleeWeaponState > 0) &&
@@ -1808,7 +1811,10 @@ void Player_PostLimbDrawGameplay(PlayState* play, s32 limbIndex, Gfx** dList, Ve
                 D_80126080.x = this->unk_85C * 5000.0f;
                 func_80090A28(this, sp124);
                 if (this->meleeWeaponState != 0) {
-                    EffectBlureShip_ChangeType(Effect_GetByIndex(this->meleeWeaponEffectIndex), TRAIL_TYPE_STICK);
+                    void* meleeWeaponEffect = Effect_GetByIndex(this->meleeWeaponEffectIndex);
+                    if (meleeWeaponEffect != NULL) {
+                        EffectBlureShip_ChangeType(meleeWeaponEffect, TRAIL_TYPE_STICK);
+                    }
                     func_800906D4(play, this, sp124);
                 } else {
                     Math_Vec3f_Copy(&this->meleeWeaponInfo[0].tip, &sp124[0]);
@@ -1830,8 +1836,10 @@ void Player_PostLimbDrawGameplay(PlayState* play, s32 limbIndex, Gfx** dList, Ve
                 D_80126080.x = 1500.0f;
             } else {
                 D_80126080.x = sMeleeWeaponLengths[Player_GetMeleeWeaponHeld(this)];
-                EffectBlureShip_ChangeType(Effect_GetByIndex(this->meleeWeaponEffectIndex),
-                                           sSwordTypes[Player_GetMeleeWeaponHeld(this)]);
+                void* meleeWeaponEffect = Effect_GetByIndex(this->meleeWeaponEffectIndex);
+                if (meleeWeaponEffect != NULL) {
+                    EffectBlureShip_ChangeType(meleeWeaponEffect, sSwordTypes[Player_GetMeleeWeaponHeld(this)]);
+                }
             }
 
             func_80090A28(this, spE4);

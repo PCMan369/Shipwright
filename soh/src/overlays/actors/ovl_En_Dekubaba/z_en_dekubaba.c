@@ -532,7 +532,7 @@ void EnDekubaba_Grow(EnDekubaba* this, PlayState* play) {
     if (this->timer < 10) {
         Math_ApproachS(&this->actor.shape.rot.y, Math_Vec3f_Yaw(&this->actor.home.pos, &player->actor.world.pos), 2,
                        0xE38);
-        if (headShiftZ) {} // One way of fake-matching
+
     }
 
     this->actor.world.pos.y = this->actor.home.pos.y + (headDistVertical * this->size);
@@ -1116,6 +1116,17 @@ void EnDekubaba_UpdateDamage(EnDekubaba* this, PlayState* play) {
     }
 }
 
+static void EnDekubaba_UpdateSelectedTargetMetrics(EnDekubaba* this, PlayState* play) {
+    Player* target = EnemySync_GetSelectedPlayer(play);
+    if (target == NULL) return;
+
+    this->actor.xzDistToPlayer = Actor_WorldDistXZToActor(&this->actor, &target->actor);
+    this->actor.yDistToPlayer = Actor_HeightDiff(&this->actor, &target->actor);
+    this->actor.xyzDistToPlayerSq =
+        SQ(this->actor.xzDistToPlayer) + SQ(this->actor.yDistToPlayer);
+    this->actor.yawTowardsPlayer = Actor_WorldYawTowardActor(&this->actor, &target->actor);
+}
+
 void EnDekubaba_Update(Actor* thisx, PlayState* play) {
     s32 pad;
     EnDekubaba* this = (EnDekubaba*)thisx;
@@ -1131,6 +1142,7 @@ void EnDekubaba_Update(Actor* thisx, PlayState* play) {
     }
 
     EnemySync_PrepareActorAITarget(thisx, play);
+    EnDekubaba_UpdateSelectedTargetMetrics(this, play);
 
     if (this->collider.base.atFlags & AT_HIT) {
         this->collider.base.atFlags &= ~AT_HIT;

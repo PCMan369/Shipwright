@@ -101,6 +101,13 @@ int main() {
                                  { 81, -1.0f } }) == 0);
     assert(SelectNearestTarget({}) == 0);
 
+    // A Deku Baba keeps its chosen player throughout one attack cycle.
+    const std::vector<TargetCandidate> twoTargets = { { 12, 400.0f }, { 81, 100.0f } };
+    assert(SelectTargetCandidate(twoTargets, 12, true) == 12); // don't switch mid-lunge
+    assert(SelectTargetCandidate(twoTargets, 12, false) == 81); // waiting selects the nearest
+    assert(SelectTargetCandidate({ { 81, 100.0f } }, 12, true) == 81); // invalidated target falls back
+    assert(SelectTargetCandidate(twoTargets, 0, true) == 81); // no prior target selects nearest
+
     uint64_t epoch = 0;
     uint64_t sequence = 99;
     assert(ApplySnapshotSequence(1001, 1, epoch, sequence));

@@ -12,6 +12,7 @@ bool EnemySync_PrepareActorAITarget(Actor* actor, PlayState* play);
 void EnemySync_AfterActorUpdate(Actor* actor, PlayState* play);
 Player* EnemySync_GetSelectedPlayer(PlayState* play);
 bool EnemySync_ShouldSkipSpawner(const Actor* spawner);
+bool EnemySync_ShouldSkipTektiteSpawner(const Actor* spawner);
 
 #ifdef __cplusplus
 }
